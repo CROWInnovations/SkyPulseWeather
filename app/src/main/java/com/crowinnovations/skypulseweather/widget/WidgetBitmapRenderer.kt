@@ -22,6 +22,7 @@ import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.WeatherCondition
 import com.crowinnovations.skypulseweather.domain.safeClamp
 import com.crowinnovations.skypulseweather.ui.components.LunarBitmapRenderer
+import com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer
 import com.crowinnovations.skypulseweather.ui.components.sceneDrawableFor
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -269,6 +270,39 @@ object WidgetBitmapRenderer {
         return wPx to hPx
     }
 
+    /**
+     * Computes `(sunX, sunY, sunR)` in widget coordinates `(w, h)` so the 3D Molten Sun sits cleanly
+     * in the open right-hand sky stage strictly below any top Time display and refresh icon, and
+     * strictly above the 10-day forecast bar.
+     */
+    fun computeSunStageGeometry(
+        w: Float,
+        h: Float,
+        topReservedFraction: Float = 0f,
+        maxStageBottomFraction: Float = 0.64f,
+        uvCurve: Float = 0.2f
+    ): Triple<Float, Float, Float> {
+        val safeW = w.coerceAtLeast(52f)
+        val safeH = h.coerceAtLeast(52f)
+        val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
+        val safeBotFrac = maxStageBottomFraction.safeClamp(safeTopFrac + 0.18f, 0.76f)
+        val bandH = (safeH * (safeBotFrac - safeTopFrac)).coerceAtLeast(22f)
+
+        val maxAllowedDia = min(safeW * 0.36f, bandH * 0.84f)
+        val minDia = min(32f, maxAllowedDia).coerceAtLeast(18f)
+        val targetDia = (min(safeW * 0.31f, safeH * (0.35f + 0.03f * uvCurve)))
+            .safeClamp(minDia, maxAllowedDia.coerceAtLeast(minDia))
+        val sunR = targetDia * 0.5f
+
+        val sunX = (safeW * 0.755f)
+            .safeClamp(sunR + 4f, (safeW - sunR - safeW * 0.04f).coerceAtLeast(sunR + 4f))
+        val refreshClearance = safeH * (if (safeTopFrac > 0f) 0.045f else 0.085f)
+        val minSunY = safeH * safeTopFrac + sunR + refreshClearance
+        val maxSunY = (safeH * safeBotFrac - sunR * 0.92f).coerceAtLeast(minSunY)
+        val sunY = (minSunY + (maxSunY - minSunY) * 0.28f).safeClamp(sunR + 2f, maxSunY)
+        return Triple(sunX, sunY, sunR)
+    }
+
     fun renderWidgetSceneBackdrop(
         context: Context,
         condition: WeatherCondition,
@@ -276,6 +310,7 @@ object WidgetBitmapRenderer {
         cloudCoverPercent: Int,
         hasTornadoWarning: Boolean,
         moonPhase: MoonPhaseInfo = LunarPhaseCalculator.calculate(),
+        uvIndex: Double = 3.0,
         widthPx: Int = 408,
         heightPx: Int = 320,
         topReservedFraction: Float = 0f,
@@ -344,31 +379,18 @@ object WidgetBitmapRenderer {
                 Rect(0, cy, rawPhoto.width, (cy + ch).coerceAtMost(rawPhoto.height))
             }
 
-            if (isFullSunny) {
-                // Reduce full-sun white glare by ~12% and warm highlights toward rich solar amber-orange
-                val sunnyMatrix = ColorMatrix(
-                    floatArrayOf(
-                        0.89f, 0f, 0f, 0f, 4f,
-                        0f, 0.85f, 0f, 0f, -2f,
-                        0f, 0f, 0.81f, 0f, -6f,
-                        0f, 0f, 0f, 1f, 0f
-                    )
-                )
-                paint.colorFilter = ColorMatrixColorFilter(sunnyMatrix)
-            }
             canvas.drawBitmap(rawPhoto, srcRect, Rect(0, 0, safeW, safeH), paint)
-            paint.colorFilter = null
             rawPhoto.recycle()
         } else {
             paint.color = Color.parseColor("#0B1B34")
             canvas.drawRect(0f, 0f, w, h, paint)
         }
 
-        // 2. Readability scrim (balanced on Sunny days to curb glare while keeping sky rich)
+        // 2. Readability scrim (light on clean Option 4 blue sunny sky so natural royal/cerulean blue stays vibrant)
         paint.style = Paint.Style.FILL
-        val topScrim = if (isFullSunny) "#2E081426" else "#48050D1C"
-        val midScrim = if (isFullSunny) "#24081426" else "#36061022"
-        val botScrim = if (isFullSunny) "#74051020" else "#86040A17"
+        val topScrim = if (isFullSunny) "#18061224" else "#48050D1C"
+        val midScrim = if (isFullSunny) "#14061224" else "#36061022"
+        val botScrim = if (isFullSunny) "#68051020" else "#86040A17"
         paint.shader = LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
@@ -434,42 +456,48 @@ object WidgetBitmapRenderer {
                     paint.alpha = 255
                 }
             } else if (isFullSunny) {
-                // Warm golden-orange glaze over the sun disc so it glows warm amber-orange instead of harsh white
-                val sunX = w * sunnyXNorm
-                val sunY = h * sunnyYNorm
-                val coronaR = min(w, h) * 0.40f
+                val (_, uvCurve) = SolarBitmapRenderer.computeUvProgression(uvIndex)
+                val (sunX, sunY, sunR) = computeSunStageGeometry(
+                    w = w,
+                    h = h,
+                    topReservedFraction = safeTopFrac,
+                    maxStageBottomFraction = maxMoonBottomFraction,
+                    uvCurve = uvCurve
+                )
+
+                // Subtle warm UV-scaled atmospheric scatter behind the 3D Molten Sun
+                val warmR = sunR * (2.5f + 1.6f * uvCurve)
+                val warmPeakAlpha = (255f * (0.04f + 0.22f * uvCurve)).roundToInt().safeClamp(8, 72)
                 paint.style = Paint.Style.FILL
                 paint.shader = RadialGradient(
-                    sunX, sunY, coronaR,
+                    sunX, sunY, warmR,
                     intArrayOf(
-                        Color.parseColor("#78EA580C"),
-                        Color.parseColor("#5EF97316"),
-                        Color.parseColor("#38F59E0B"),
+                        Color.argb(warmPeakAlpha, 255, 200, 84),
+                        Color.argb((warmPeakAlpha * 0.45f).roundToInt(), 251, 146, 60),
                         Color.TRANSPARENT
                     ),
-                    floatArrayOf(0f, 0.34f, 0.68f, 1f),
+                    floatArrayOf(0f, 0.50f, 1f),
                     Shader.TileMode.CLAMP
                 )
-                canvas.drawCircle(sunX, sunY, coronaR, paint)
-
-                // Sculpted warm golden-amber solar disc (soft cream-gold center -> rich orange rim)
-                val discR = min(w, h) * 0.145f
-                paint.shader = RadialGradient(
-                    sunX - discR * 0.16f,
-                    sunY - discR * 0.16f,
-                    discR * 1.25f,
-                    intArrayOf(
-                        Color.parseColor("#E6FFF3B0"),
-                        Color.parseColor("#E0FACC15"),
-                        Color.parseColor("#D8FB923C"),
-                        Color.parseColor("#BAEA580C"),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.36f, 0.68f, 0.90f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(sunX, sunY, discR * 1.22f, paint)
+                canvas.drawCircle(sunX, sunY, warmR, paint)
                 paint.shader = null
+
+                // Photorealistic 3D Molten Solar Sphere + UV-scaled corona/prominences/rays
+                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
+                    context = context,
+                    uvIndex = uvIndex,
+                    discDiameterPx = (sunR * 2f * 1.25f).roundToInt().safeClamp(56, 176),
+                    phaseStep = 0,
+                    totalPhaseSteps = 4
+                )
+                val halfExtent = sunR * SolarBitmapRenderer.SOLAR_CANVAS_MULTIPLIER
+                val sunDst = RectF(
+                    sunX - halfExtent,
+                    sunY - halfExtent,
+                    sunX + halfExtent,
+                    sunY + halfExtent
+                )
+                canvas.drawBitmap(sunBmp, null, sunDst, paint)
             }
 
             // When Time Display is ON, keep top header band clean above the Moon/Sun so Time sits strictly on top
@@ -601,122 +629,79 @@ object WidgetBitmapRenderer {
     }
 
     /**
-     * Renders 3 distinct rotating & pulsing warm golden-orange solar ray frames for `widget_sun_pulse_flipper`
-     * so full Sunny (`CLEAR_DAY`) widgets show visibly radiating, rotating sunbeams without harsh white glare.
+     * Renders 3 aligned 3D Molten Solar + UV Corona animation frames (`phaseStep = 1..3`) for
+     * `widget_sun_pulse_flipper` so full Sunny (`CLEAR_DAY`) widgets show a gently churning
+     * liquid-molten center and UV-scaled solar radiance aligned pixel-for-pixel with the base scene.
      */
     fun renderSolarRayFrames(
+        context: Context,
         condition: WeatherCondition,
         isDay: Boolean,
         hasTornadoWarning: Boolean,
+        uvIndex: Double = 3.0,
         widthPx: Int,
         heightPx: Int,
-        topReservedFraction: Float = 0f
+        topReservedFraction: Float = 0f,
+        maxStageBottomFraction: Float = 0.64f
     ): Triple<Bitmap, Bitmap, Bitmap>? {
         if (hasTornadoWarning || !isDay || condition != WeatherCondition.CLEAR_DAY) {
             return null
         }
 
-        val safeTopFrac = topReservedFraction.safeClamp(0f, 0.34f)
-        val safeW = (widthPx * 0.54f).roundToInt().safeClamp(152, 232)
-        val safeH = (heightPx * 0.54f).roundToInt().safeClamp(116, 188)
+        val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
+        val scale = 0.68f
+        val safeW = (widthPx * scale).roundToInt().safeClamp(144, 300)
+        val safeH = (heightPx * scale).roundToInt().safeClamp(108, 260)
         val w = safeW.toFloat()
         val h = safeH.toFloat()
-        val (sunXNorm, sunYNorm, _) = computeSunnyCropAndSunCenter(
-            widthPx.toFloat(),
-            heightPx.toFloat(),
-            safeTopFrac
-        )
-        val sunX = w * sunXNorm
-        val sunY = h * sunYNorm
-        val baseReach = max(w, h) * 0.78f
-        val innerStart = min(w, h) * 0.10f
-        val rayCount = 14
-        val stepDeg = 360f / rayCount
 
-        fun buildFrame(frameIndex: Int): Bitmap {
+        val (_, uvCurve) = SolarBitmapRenderer.computeUvProgression(uvIndex)
+        val (sunX, sunY, sunR) = computeSunStageGeometry(
+            w = w,
+            h = h,
+            topReservedFraction = safeTopFrac,
+            maxStageBottomFraction = maxStageBottomFraction,
+            uvCurve = uvCurve
+        )
+        val halfExtent = sunR * SolarBitmapRenderer.SOLAR_CANVAS_MULTIPLIER
+        val sunDst = RectF(
+            sunX - halfExtent,
+            sunY - halfExtent,
+            sunX + halfExtent,
+            sunY + halfExtent
+        )
+        val discPx = (sunR * 2f * 1.25f).roundToInt().safeClamp(52, 164)
+
+        fun buildFrame(phaseStep: Int): Bitmap {
             val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val phaseAngleOffset = frameIndex * (stepDeg / 3f)
-
-            // Warm amber-orange corona ring (zero pure white so sun stays rich & glare-free)
-            val ringR = min(w, h) * (0.34f + 0.03f * frameIndex)
-            paint.style = Paint.Style.FILL
-            paint.shader = RadialGradient(
-                sunX, sunY, ringR,
-                intArrayOf(
-                    Color.parseColor("#66FACC15"),
-                    Color.parseColor("#54FB923C"),
-                    Color.parseColor("#2CF97316"),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.42f, 0.75f, 1f),
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawCircle(sunX, sunY, ringR, paint)
-
-            // 14 tapered crepuscular golden-orange rays rotating & pulsing across frames 0 -> 1 -> 2
-            paint.shader = RadialGradient(
-                sunX, sunY, baseReach,
-                intArrayOf(
-                    Color.parseColor("#CCFB923C"),
-                    Color.parseColor("#B0FBBF24"),
-                    Color.parseColor("#5EF97316"),
-                    Color.TRANSPARENT
-                ),
-                floatArrayOf(0f, 0.24f, 0.62f, 1f),
-                Shader.TileMode.CLAMP
-            )
-
-            val path = Path()
-            for (i in 0 until rayCount) {
-                val centerDeg = i * stepDeg + phaseAngleOffset
-                val isPrimary = (i + frameIndex) % 2 == 0
-                val reach = if (isPrimary) baseReach else baseReach * 0.62f
-                val halfSpreadDeg = if (isPrimary) 4.4f else 2.8f
-
-                val radCenter = Math.toRadians(centerDeg.toDouble())
-                val radLeft = Math.toRadians((centerDeg - halfSpreadDeg * 0.55f).toDouble())
-                val radRight = Math.toRadians((centerDeg + halfSpreadDeg * 0.55f).toDouble())
-                val radOuterLeft = Math.toRadians((centerDeg - halfSpreadDeg).toDouble())
-                val radOuterRight = Math.toRadians((centerDeg + halfSpreadDeg).toDouble())
-
-                path.reset()
-                path.moveTo(
-                    sunX + innerStart * cos(radLeft).toFloat(),
-                    sunY + innerStart * sin(radLeft).toFloat()
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            if (safeTopFrac > 0.01f) {
+                canvas.save()
+                canvas.clipRect(0f, h * safeTopFrac, w, h)
+                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
+                    context = context,
+                    uvIndex = uvIndex,
+                    discDiameterPx = discPx,
+                    phaseStep = phaseStep,
+                    totalPhaseSteps = 4
                 )
-                path.lineTo(
-                    sunX + reach * cos(radOuterLeft).toFloat(),
-                    sunY + reach * sin(radOuterLeft).toFloat()
+                canvas.drawBitmap(sunBmp, null, sunDst, paint)
+                canvas.restore()
+            } else {
+                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
+                    context = context,
+                    uvIndex = uvIndex,
+                    discDiameterPx = discPx,
+                    phaseStep = phaseStep,
+                    totalPhaseSteps = 4
                 )
-                path.lineTo(
-                    sunX + (reach * 1.04f) * cos(radCenter).toFloat(),
-                    sunY + (reach * 1.04f) * sin(radCenter).toFloat()
-                )
-                path.lineTo(
-                    sunX + reach * cos(radOuterRight).toFloat(),
-                    sunY + reach * sin(radOuterRight).toFloat()
-                )
-                path.lineTo(
-                    sunX + innerStart * cos(radRight).toFloat(),
-                    sunY + innerStart * sin(radRight).toFloat()
-                )
-                path.close()
-                if (safeTopFrac > 0.01f) {
-                    canvas.save()
-                    canvas.clipRect(0f, h * safeTopFrac, w, h)
-                    canvas.drawPath(path, paint)
-                    canvas.restore()
-                } else {
-                    canvas.drawPath(path, paint)
-                }
+                canvas.drawBitmap(sunBmp, null, sunDst, paint)
             }
-            paint.shader = null
             return bmp
         }
 
-        return Triple(buildFrame(0), buildFrame(1), buildFrame(2))
+        return Triple(buildFrame(1), buildFrame(2), buildFrame(3))
     }
 
     /**

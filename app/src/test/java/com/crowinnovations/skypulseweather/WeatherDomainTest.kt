@@ -616,4 +616,49 @@ class WeatherDomainTest {
         assertFalse(com.crowinnovations.skypulseweather.data.remote.RadarMapRepository.isSubThresholdClearAirRadarNoise(220, 30, 25))
         assertFalse(com.crowinnovations.skypulseweather.data.remote.RadarMapRepository.isSubThresholdClearAirRadarNoise(215, 40, 210))
     }
+
+    @Test
+    fun moltenSolarUvProgressionBuildsSlowlyAndSafelyAcrossAllTiers() {
+        val (lin1, curve1) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(1.0)
+        val (lin3, curve3) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(3.0)
+        val (lin6, curve6) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(6.0)
+        val (lin9, curve9) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(9.0)
+        val (lin12, curve12) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(12.0)
+
+        assertEquals(0f, curve1, 0.001f)
+        assertTrue(curve1 < curve3 && curve3 < curve6 && curve6 < curve9 && curve9 < curve12)
+        // Convex slow ramp: at UV 6 (~mid-scale), curve is gentler than linear
+        assertTrue(curve6 < lin6)
+        assertEquals(1f, lin12, 0.001f)
+        assertEquals(1f, curve12, 0.001f)
+
+        // Unknown / negative / NaN UV safely falls back to calm UV 3.0
+        val (_, fallbackNeg) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(-1.0)
+        val (_, fallbackNan) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(Double.NaN)
+        assertEquals(curve3, fallbackNeg, 0.001f)
+        assertEquals(curve3, fallbackNan, 0.001f)
+
+        // Molten floor stays warm crimson-orange (never black) and core ignites white-gold
+        val (lowR, lowG, _) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.mapMoltenHeatToRgb(0f, 0f)
+        val (hiR, hiG, hiB) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.mapMoltenHeatToRgb(1.20f, 1.0f)
+        assertTrue(lowR > 0.75f && lowG > 0.20f)
+        assertTrue(hiR >= 0.99f && hiG >= 0.95f && hiB >= 0.85f)
+
+        // Verify sun stage geometry stays strictly within bounds across all widget sizes & top time states
+        val sizes = listOf(72f to 72f, 180f to 84f, 180f to 180f, 320f to 190f, 408f to 260f, 408f to 360f)
+        for ((w, h) in sizes) {
+            for (topFrac in listOf(0f, 0.22f, 0.38f)) {
+                val (sx, sy, sr) = com.crowinnovations.skypulseweather.widget.WidgetBitmapRenderer.computeSunStageGeometry(
+                    w = w,
+                    h = h,
+                    topReservedFraction = topFrac,
+                    maxStageBottomFraction = 0.64f,
+                    uvCurve = 0.8f
+                )
+                assertTrue(sr >= 9f)
+                assertTrue(sx - sr >= 0f && sx + sr <= w)
+                assertTrue(sy - sr >= h * topFrac - 0.5f)
+            }
+        }
+    }
 }

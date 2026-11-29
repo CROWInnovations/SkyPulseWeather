@@ -10,8 +10,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-38BDF8?logo=android&logoColor=white" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Version-2.0.0-3B82F6" alt="Version 2.0.0" />
-  <a href="https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.0.apk"><img src="https://img.shields.io/badge/Download-Android%20APK%20(v2.0.0)-10B981?logo=android&logoColor=white" alt="Download Android APK v2.0.0" /></a>
+  <img src="https://img.shields.io/badge/Version-2.0.1-3B82F6" alt="Version 2.0.1" />
+  <a href="https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.1.apk"><img src="https://img.shields.io/badge/Download-Android%20APK%20(v2.0.1)-10B981?logo=android&logoColor=white" alt="Download Android APK v2.0.1" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-22C55E" alt="Apache 2.0 License" /></a>
   <a href="https://crowinnovations.com/apps/"><img src="https://img.shields.io/badge/Built%20By-CROW%20Innovations-F59E0B" alt="CROW Innovations" /></a>
 </p>
@@ -22,7 +22,7 @@
 
 ### Direct Android Installation (APK)
 
-- **Latest Signed Release APK (`v2.0.0`)**: [**Download `SkyPulseWeather-v2.0.0.apk`**](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.0.apk) *(or view [GitHub Releases](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest))*
+- **Latest Signed Release APK (`v2.0.1`)**: [**Download `SkyPulseWeather-v2.0.1.apk`**](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.1.apk) *(or view [GitHub Releases](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest))*
 - Signed with the production release key (`com.crowinnovations.skypulseweather`, `Android 8.0+ / API 26–36`), allowing clean manual installation and seamless in-place updates alongside future releases.
 
 ---
@@ -46,7 +46,7 @@
 - **6 Dedicated Widget Size Options (`5×3`, `5×2`, `4×2`, `2×2`, `2×1`, `1×1`)**: Choose the expanded 10-day forecast card (`5×3`), widescreen 10-day forecast card (`5×2`), classic 10-day forecast card (`4×2`), square weather card (`2×2`), compact horizontal strip (`2×1`), or mini temperature tile (`1×1`)—each tailored cleanly to its allotted space and freely resizable.
 - **Separated Full-Screen & Widget Display Styling (`0.5sp` Precision)**: Independently configure **Full Screen Display** vs. **Widget Display** sections with true `1:1` `sp` sizing in `0.5sp` (`−` / `+`) increments across Temperature (`20sp`–`74sp`), Top Centered Clock & Date (`10sp`–`74sp`, enabled by default on the widget so users immediately see the date/time option and can toggle it off anytime), Full-Screen Hourly & 10-Day Forecast (`7sp`–`22sp`), **Widget Details Below Temp** (`7sp`–`18sp` with optional `Darken`/`Default`/`Lighten` + transparency backing), and **Widget 10-Day Forecast Slider** (`7sp`–`17sp` with independent `Darken`/`Default`/`Lighten` + transparency backing).
 - **15-Minute Automatic Sync**: Background updates run every **15 minutes** via Android `WorkManager` alongside instant 1-tap refresh.
-- **Balanced 3D Skies, Continuous 3D Rain & Prominent 3D Moon Phases**: Glare-balanced golden daytime sun with pulsing/rotating solar rays, drifting 3D cloud variations, continuous 3D falling rain across full screen and larger (`> 2×2`) widgets, active U.S. NOAA severe weather alerts, and astronomically accurate 3D moon phases over a starry Milky Way sky with centered lunar phase labels.
+- **3D Molten UV-Reactive Sun, Continuous 3D Rain & Prominent 3D Moon Phases**: Live churning 3D molten solar sphere over a natural low-glare blue sky whose core incandescence, curling prominences, and coronal rays scale gradually from `UV 1` to `UV 11+`, alongside drifting 3D cloud variations, continuous 3D falling rain across full screen and larger (`> 2×2`) widgets, active U.S. NOAA severe weather alerts, and astronomically accurate 3D moon phases over a starry Milky Way sky.
 - **Flexible Units & Multi-City Support**: Toggle Fahrenheit (`°F`) or Celsius (`°C`), wind speed in `mph` or `km/h`, and save multiple U.S. ZIP codes, global cities, or optional foreground GPS.
 
 ---

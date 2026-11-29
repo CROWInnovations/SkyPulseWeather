@@ -157,6 +157,7 @@ fun WeatherScreen(
     val currentCondition = activeSnap?.condition ?: WeatherCondition.PARTLY_CLOUDY_DAY
     val currentIsDay = activeSnap?.isDay ?: true
     val currentCloudCover = activeSnap?.effectiveCloudCover ?: 35
+    val currentUvIndex = activeSnap?.uvIndex ?: 3.0
     val hasTornadoWarning = activeSnap?.hasTornadoWarning == true
     val palette = skyPaletteFor(currentCondition, isDark)
     val scope = rememberCoroutineScope()
@@ -194,6 +195,7 @@ fun WeatherScreen(
         condition = currentCondition,
         isDay = currentIsDay,
         cloudCoverPercent = currentCloudCover,
+        uvIndex = currentUvIndex,
         hasTornadoWarning = hasTornadoWarning,
         topClockReserveDp = topClockReserveDp,
         palette = palette

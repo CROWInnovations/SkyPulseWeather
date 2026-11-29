@@ -109,6 +109,7 @@ internal data class WidgetDataModel(
     val condition: WeatherCondition,
     val isDay: Boolean,
     val cloudCoverPercent: Int,
+    val uvIndex: Double = 3.0,
     val hasTornadoWarning: Boolean,
     val moonPhase: MoonPhaseInfo,
     val fetchedAtMillis: Long,
@@ -374,6 +375,7 @@ object WeatherWidgetPublisher {
             cloudCoverPercent = model.cloudCoverPercent,
             hasTornadoWarning = model.hasTornadoWarning,
             moonPhase = model.moonPhase,
+            uvIndex = model.uvIndex,
             widthPx = targetW,
             heightPx = targetH,
             topReservedFraction = topReservedFraction,
@@ -395,12 +397,15 @@ object WeatherWidgetPublisher {
                 topReservedFraction = topReservedFraction
             )
             val sunRayFrames = WidgetBitmapRenderer.renderSolarRayFrames(
+                context = context,
                 condition = model.condition,
                 isDay = model.isDay,
                 hasTornadoWarning = model.hasTornadoWarning,
+                uvIndex = model.uvIndex,
                 widthPx = targetW,
                 heightPx = targetH,
-                topReservedFraction = topReservedFraction
+                topReservedFraction = topReservedFraction,
+                maxStageBottomFraction = maxMoonBottomFraction
             )
             val fallingRainCurtain = WidgetBitmapRenderer.renderSeamlessFallingRainCurtain(
                 condition = model.condition,
@@ -1006,6 +1011,7 @@ internal fun buildWidgetDataModel(
         condition = snapshot.condition,
         isDay = snapshot.isDay,
         cloudCoverPercent = snapshot.effectiveCloudCover,
+        uvIndex = snapshot.uvIndex,
         hasTornadoWarning = snapshot.hasTornadoWarning,
         moonPhase = moonPhase,
         fetchedAtMillis = snapshot.fetchedAtMillis,

@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -78,6 +81,7 @@ fun SkyBackdrop(
     condition: WeatherCondition,
     isDay: Boolean,
     cloudCoverPercent: Int,
+    uvIndex: Double = 3.0,
     hasTornadoWarning: Boolean = false,
     topClockReserveDp: Float = 0f,
     palette: SkyPalette,
@@ -86,6 +90,8 @@ fun SkyBackdrop(
 ) {
     val context = LocalContext.current
     val safeCloudCover = cloudCoverPercent.safeClamp(0, 100)
+    val (_, uvCurve) = remember(uvIndex) { SolarBitmapRenderer.computeUvProgression(uvIndex) }
+    val uvBucket = remember(uvIndex) { (SolarBitmapRenderer.computeUvProgression(uvIndex).first * 22f).roundToInt() }
     val sceneRes = sceneDrawableFor(
         condition = condition,
         isDay = isDay,
@@ -99,6 +105,45 @@ fun SkyBackdrop(
             LunarBitmapRenderer.renderMoonBitmap(context, moonPhase, sizePx = 384).asImageBitmap()
         } else {
             null
+        }
+    }
+
+    val isClearSunnyDay = isDay && condition == WeatherCondition.CLEAR_DAY && !hasTornadoWarning
+    val initialMoltenSunFrame: List<ImageBitmap> = remember(isClearSunnyDay, uvBucket) {
+        if (isClearSunnyDay) {
+            listOf(
+                SolarBitmapRenderer.renderMoltenSunBitmap(
+                    context = context,
+                    uvIndex = uvIndex,
+                    discDiameterPx = 152,
+                    phaseStep = 0,
+                    totalPhaseSteps = 8
+                ).asImageBitmap()
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val moltenSunFrames: List<ImageBitmap> by produceState(
+        initialValue = initialMoltenSunFrame,
+        key1 = isClearSunnyDay,
+        key2 = uvBucket
+    ) {
+        if (!isClearSunnyDay) {
+            value = emptyList()
+        } else {
+            val allFrames = withContext(Dispatchers.Default) {
+                (0 until 8).map { step ->
+                    SolarBitmapRenderer.renderMoltenSunBitmap(
+                        context = context,
+                        uvIndex = uvIndex,
+                        discDiameterPx = 152,
+                        phaseStep = step,
+                        totalPhaseSteps = 8
+                    ).asImageBitmap()
+                }
+            }
+            value = allFrames
         }
     }
 
@@ -367,13 +412,61 @@ fun SkyBackdrop(
                 // =========================================================================
                 when (condition) {
                     WeatherCondition.CLEAR_DAY -> {
-                        // Gently pulsing radiant Sun + 3 varied faint wispy cloud formations slowly flowing in the lower background
-                        drawSubtleSolarShimmer(
-                            cx = w * 0.74f,
-                            cy = h * 0.19f,
-                            radius = celestialRadius * 1.25f,
-                            lightCycle = lightCycle
+                        // Warm UV-scaled atmospheric scatter + Live Churning 3D Molten Sun (UV 1 -> 11+)
+                        val sunCenter = Offset(
+                            x = celestialCenter.x,
+                            y = celestialCenter.y
                         )
+                        val warmSkyRadius = celestialRadius * (2.6f + 1.8f * uvCurve)
+                        val warmPeakAlpha = (0.04f + 0.24f * uvCurve).safeClamp(0.03f, 0.30f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFFFCA58).copy(alpha = warmPeakAlpha),
+                                    Color(0xFFFB923C).copy(alpha = warmPeakAlpha * 0.45f),
+                                    Color.Transparent
+                                ),
+                                center = sunCenter,
+                                radius = warmSkyRadius
+                            ),
+                            radius = warmSkyRadius,
+                            center = sunCenter
+                        )
+
+                        if (moltenSunFrames.isNotEmpty()) {
+                            val sunDiscRadius = celestialRadius * (0.86f + 0.09f * uvCurve)
+                            val spriteDia = (sunDiscRadius * 2f * SolarBitmapRenderer.SOLAR_CANVAS_MULTIPLIER)
+                                .roundToInt()
+                                .coerceAtLeast(64)
+                            val topLeft = IntOffset(
+                                (sunCenter.x - spriteDia * 0.5f).roundToInt(),
+                                (sunCenter.y - spriteDia * 0.5f).roundToInt()
+                            )
+                            val dstSize = IntSize(spriteDia, spriteDia)
+                            val count = moltenSunFrames.size
+                            val scaledPhase = (lightCycle * count) % count.toFloat()
+                            val idx0 = scaledPhase.toInt() % count
+                            val idx1 = (idx0 + 1) % count
+                            val blend = (scaledPhase - idx0).safeClamp(0f, 1f)
+
+                            drawImage(
+                                image = moltenSunFrames[idx0],
+                                dstOffset = topLeft,
+                                dstSize = dstSize,
+                                alpha = 1f,
+                                filterQuality = FilterQuality.High
+                            )
+                            if (count > 1 && blend > 0.01f) {
+                                drawImage(
+                                    image = moltenSunFrames[idx1],
+                                    dstOffset = topLeft,
+                                    dstSize = dstSize,
+                                    alpha = blend,
+                                    filterQuality = FilterQuality.High
+                                )
+                            }
+                        }
+
                         drawDriftingVolumetricCloud(
                             wisp = volumetricCloudWisp1,
                             w = w,
@@ -382,7 +475,7 @@ fun SkyBackdrop(
                             yCenterFrac = 0.50f,
                             widthFrac = 0.54f,
                             baseAlpha = 0.16f,
-                            lightSource = Offset(w * 0.74f, h * 0.19f),
+                            lightSource = celestialCenter,
                             isMoonlight = false
                         )
                         drawDriftingVolumetricCloud(
@@ -393,7 +486,7 @@ fun SkyBackdrop(
                             yCenterFrac = 0.62f,
                             widthFrac = 0.46f,
                             baseAlpha = 0.14f,
-                            lightSource = Offset(w * 0.74f, h * 0.19f),
+                            lightSource = celestialCenter,
                             isMoonlight = false
                         )
                         drawDriftingVolumetricCloud(
@@ -404,7 +497,7 @@ fun SkyBackdrop(
                             yCenterFrac = 0.72f,
                             widthFrac = 0.42f,
                             baseAlpha = 0.12f,
-                            lightSource = Offset(w * 0.74f, h * 0.19f),
+                            lightSource = celestialCenter,
                             isMoonlight = false
                         )
                     }

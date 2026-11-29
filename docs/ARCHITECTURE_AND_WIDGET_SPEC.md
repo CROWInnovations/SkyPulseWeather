@@ -97,3 +97,11 @@ All four components below must remain intact together:
 - **Base Maps (`RadarTileLoader`)**: Non-cancelling `SupervisorJob + Dispatchers.IO` tile loader with memory `LruCache` + disk cache serving keyless ArcGIS `World_Imagery` + single-zoom (`fallbackParentLookup = false`) `World_Boundaries_and_Places` labels for **Satellite** mode and `World_Street_Map` for **Street Map** mode.
 - **Weather Layers (`data/remote/RadarMapRepository.kt`)**:
   - `-2h` through `LIVE NOW` to `+12h` timeline combining volumetric GOES IR clouds, quality-controlled NOAA MRMS (`q2-hsr`) / NEXRAD / HRRR contoured precipitation & winter-precip radar (with `< 12 dBZ` clear-air clutter stripping and despeckling), live NOAA/NWS alert polygons, NOAA NHC tropical cyclones, and Open-Meteo regional rain/snow accumulation badges.
+
+---
+
+## 4. 3D Molten UV-Reactive Solar Engine (`v2.0.1`)
+
+- **Shared Engine (`ui/components/SolarBitmapRenderer.kt`)**:
+  - Decodes normalized `res/drawable-nodpi/sun_molten_3d.jpg` (`512×512`) over clean low-glare daytime sky `res/drawable-nodpi/sky_sunny_clear_3d.jpg`.
+  - Dual-layer counter-advecting 3D spherical molten plasma core gives the center of the Sun a live churning liquid-magma appearance, while `computeUvProgression(uvIndex)` (`uvLin^1.38`) gradually scales core incandescence, curling chromospheric prominences, and crepuscular coronal rays across `UV 1` → `UV 11+` on both Full Screen (`SkyBackdrop.kt`) and Home Widgets (`WidgetBitmapRenderer.kt`).
