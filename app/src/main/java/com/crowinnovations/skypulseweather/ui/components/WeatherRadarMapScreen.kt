@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import com.crowinnovations.skypulseweather.data.remote.RadarMapRepository
 import com.crowinnovations.skypulseweather.data.remote.RadarOverlayBundle
 import com.crowinnovations.skypulseweather.data.remote.TileKind
+import com.crowinnovations.skypulseweather.domain.ForecastCloudGrid
 import com.crowinnovations.skypulseweather.domain.HazardPolygonKind
 import com.crowinnovations.skypulseweather.domain.LatLonPoint
 import com.crowinnovations.skypulseweather.domain.RadarBaseMapStyle
@@ -99,8 +100,10 @@ import com.crowinnovations.skypulseweather.domain.SevereHazardFeature
 import com.crowinnovations.skypulseweather.domain.TropicalCycloneFeature
 import com.crowinnovations.skypulseweather.domain.WindUnit
 import com.crowinnovations.skypulseweather.domain.safeClamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -213,7 +216,7 @@ fun WeatherRadarMapScreen(
         }
 
         LaunchedEffect(quantizedViewportKey, homeLat, homeLon) {
-            delay(280L)
+            delay(420L)
             isLoadingOverlays = true
             overlayBundle = radarRepository.fetchHazardsAndStorms(
                 bounds = bounds,
@@ -248,7 +251,7 @@ fun WeatherRadarMapScreen(
             { tileGeneration++ }
         }
 
-        LaunchedEffect(visibleBaseTiles, baseTileZoom, baseMapStyle, layerMode, safeFrameIdx, regionIsAmericas, regionInNorthAmericaRadar) {
+        LaunchedEffect(visibleBaseTiles, baseTileZoom, baseMapStyle, layerMode, safeFrameIdx, regionIsAmericas, regionInNorthAmericaRadar, overlayBundle.forecastCloudGrid) {
             // Priority 1: Base map + crisp state/city boundary labels (center-outward order)
             for ((tx, ty) in visibleBaseTiles) {
                 val baseUrl = radarRepository.buildBaseTileUrl(baseMapStyle, baseTileZoom, tx, ty)
@@ -277,7 +280,30 @@ fun WeatherRadarMapScreen(
                 listOfNotNull(currentFrame, frames.getOrNull((safeFrameIdx + 1) % frames.size))
             }
 
-            // Priority 2: Moving Clouds satellite tiles
+            // Priority 2: Moving Clouds satellite tiles (observed) + pre-warmed 36h forecast cloud/precip fields
+            val activeForecastGrid = overlayBundle.forecastCloudGrid
+            val useLightCloudTint = (baseMapStyle == RadarBaseMapStyle.STREET_MAP)
+            if (activeForecastGrid != null) {
+                val forecastStepsToWarm = framesToWarm.filter { it.isForecast }.map { it.forecastHourStep }.distinct()
+                if (forecastStepsToWarm.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        for (stepH in forecastStepsToWarm) {
+                            if (layerMode == RadarLayerMode.RADAR_AND_CLOUDS || layerMode == RadarLayerMode.CLOUDS_ONLY) {
+                                radarRepository.getOrRenderForecastCloudBitmap(
+                                    grid = activeForecastGrid,
+                                    forecastStepHours = stepH,
+                                    lightBaseMap = useLightCloudTint
+                                )
+                            }
+                            if (layerMode == RadarLayerMode.RADAR_AND_CLOUDS || layerMode == RadarLayerMode.RADAR_ONLY) {
+                                radarRepository.getOrRenderForecastPrecipBitmap(activeForecastGrid, stepH)
+                            }
+                        }
+                    }
+                    notifyTileReady()
+                }
+            }
+
             if (layerMode == RadarLayerMode.RADAR_AND_CLOUDS || layerMode == RadarLayerMode.CLOUDS_ONLY) {
                 val cloudZ = baseTileZoom.coerceAtMost(6)
                 val cloudTiles = computeVisibleTileCoords(
@@ -393,10 +419,12 @@ fun WeatherRadarMapScreen(
                 fallbackParentLookup = true
             )
 
-            // 2. Moving Clouds Layer (GOES-East / GOES-West IR alpha clouds + Forecast Cloud Field)
+            // 2. Moving Clouds Layer (GOES-East / GOES-West IR alpha clouds + 36h Forecast Cloud Field)
             if (layerMode == RadarLayerMode.RADAR_AND_CLOUDS || layerMode == RadarLayerMode.CLOUDS_ONLY) {
                 val cloudAlpha = if (layerMode == RadarLayerMode.CLOUDS_ONLY) {
-                    (safeAlpha * 0.92f).safeClamp(0.2f, 0.95f)
+                    (safeAlpha * 0.94f).safeClamp(0.24f, 0.96f)
+                } else if (currentFrame.isForecast) {
+                    (safeAlpha * 0.80f).safeClamp(0.22f, 0.88f)
                 } else {
                     (safeAlpha * 0.68f).safeClamp(0.18f, 0.82f)
                 }
@@ -426,16 +454,35 @@ fun WeatherRadarMapScreen(
                         fallbackParentLookup = true
                     )
                 } else {
-                    drawForecastCloudAndPrecipField(
-                        markers = overlayBundle.precipMarkers,
-                        forecastStepHours = currentFrame.forecastHourStep,
-                        includeClouds = true,
-                        includePrecip = (layerMode == RadarLayerMode.RADAR_AND_CLOUDS),
-                        alpha = cloudAlpha,
-                        centerLat = centerLat,
-                        centerLon = centerLon,
-                        zoom = zoom
-                    )
+                    val fcstGrid = overlayBundle.forecastCloudGrid
+                    val cloudBmp = fcstGrid?.let {
+                        radarRepository.getOrRenderForecastCloudBitmap(
+                            grid = it,
+                            forecastStepHours = currentFrame.forecastHourStep,
+                            lightBaseMap = (baseMapStyle == RadarBaseMapStyle.STREET_MAP)
+                        )
+                    }
+                    if (fcstGrid != null && cloudBmp != null && !cloudBmp.isRecycled) {
+                        drawProjectedForecastGridBitmap(
+                            grid = fcstGrid,
+                            bitmap = cloudBmp,
+                            alpha = cloudAlpha,
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            zoom = zoom
+                        )
+                    } else if (fcstGrid == null) {
+                        drawForecastCloudAndPrecipField(
+                            markers = overlayBundle.precipMarkers,
+                            forecastStepHours = currentFrame.forecastHourStep,
+                            includeClouds = true,
+                            includePrecip = false,
+                            alpha = cloudAlpha,
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            zoom = zoom
+                        )
+                    }
                 }
             }
 
@@ -461,6 +508,40 @@ fun WeatherRadarMapScreen(
                     )
                 }
 
+                // 36h Forecast Precipitation Field (global + seamless synoptic complement under HRRR)
+                if (currentFrame.isForecast) {
+                    val fcstGrid = overlayBundle.forecastCloudGrid
+                    val precipBmp = fcstGrid?.let {
+                        radarRepository.getOrRenderForecastPrecipBitmap(it, currentFrame.forecastHourStep)
+                    }
+                    if (fcstGrid != null && precipBmp != null && !precipBmp.isRecycled) {
+                        val modelPrecipAlpha = if (inNorthAmerica) {
+                            (safeAlpha * 0.62f).safeClamp(0.18f, 0.72f)
+                        } else {
+                            safeAlpha
+                        }
+                        drawProjectedForecastGridBitmap(
+                            grid = fcstGrid,
+                            bitmap = precipBmp,
+                            alpha = modelPrecipAlpha,
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            zoom = zoom
+                        )
+                    } else if (fcstGrid == null) {
+                        drawForecastCloudAndPrecipField(
+                            markers = overlayBundle.precipMarkers,
+                            forecastStepHours = currentFrame.forecastHourStep,
+                            includeClouds = false,
+                            includePrecip = true,
+                            alpha = safeAlpha,
+                            centerLat = centerLat,
+                            centerLon = centerLon,
+                            zoom = zoom
+                        )
+                    }
+                }
+
                 drawSlippyTileLayer(
                     centerLat = centerLat,
                     centerLon = centerLon,
@@ -476,28 +557,17 @@ fun WeatherRadarMapScreen(
                         }
                         if (primaryBmp != null) {
                             primaryBmp
-                        } else {
+                        } else if (prevLiveFrame.isForecast == currentFrame.isForecast) {
                             val fallbackUrl = radarRepository.buildRadarTileUrl(prevLiveFrame, centerLat, centerLon, z, x, y)
                             fallbackUrl?.let {
                                 radarRepository.getCachedTile("${TileKind.RADAR_PRECIP.name}:$it")
                             }
+                        } else {
+                            null
                         }
                     },
                     fallbackParentLookup = true
                 )
-
-                if (currentFrame.isForecast && layerMode == RadarLayerMode.RADAR_ONLY) {
-                    drawForecastCloudAndPrecipField(
-                        markers = overlayBundle.precipMarkers,
-                        forecastStepHours = currentFrame.forecastHourStep,
-                        includeClouds = false,
-                        includePrecip = true,
-                        alpha = safeAlpha,
-                        centerLat = centerLat,
-                        centerLon = centerLon,
-                        zoom = zoom
-                    )
-                }
             }
 
             // 4. Crisp State Borders, Roads & City Labels ON TOP of clouds/radar in Satellite Hybrid mode.
@@ -1049,7 +1119,7 @@ private fun RadarBottomControlDock(
                 )
             }
 
-            Column(modifier = Modifier.widthIn(min = 78.dp, max = 104.dp)) {
+            Column(modifier = Modifier.widthIn(min = 84.dp, max = 114.dp)) {
                 val badgeColor = when {
                     currentFrame.offsetMinutes == 0 -> Color(0xFF22C55E)
                     currentFrame.isForecast -> Color(0xFFF59E0B)
@@ -1323,6 +1393,42 @@ private fun DrawScope.drawSlippyTileLayer(
     }
 }
 
+private fun DrawScope.drawProjectedForecastGridBitmap(
+    grid: ForecastCloudGrid,
+    bitmap: Bitmap,
+    alpha: Float,
+    centerLat: Double,
+    centerLon: Double,
+    zoom: Float
+) {
+    val gridCenterLon = RadarProjection.normalizeLongitude((grid.westLon + grid.eastLon) * 0.5)
+    val midTop = RadarProjection.latLonToScreenOffset(
+        grid.northLat, gridCenterLon, centerLat, centerLon, zoom, size.width, size.height
+    )
+    val midBot = RadarProjection.latLonToScreenOffset(
+        grid.southLat, gridCenterLon, centerLat, centerLon, zoom, size.width, size.height
+    )
+    val lonSpan = (grid.eastLon - grid.westLon).coerceAtLeast(0.05)
+    val dstW = ((lonSpan / 360.0) * RadarProjection.worldSizePx(zoom)).roundToInt().coerceAtLeast(1)
+    val dstH = (midBot.y - midTop.y).roundToInt().coerceAtLeast(1)
+    val dstLeft = (midTop.x - dstW / 2f).roundToInt()
+    val dstTop = midTop.y.roundToInt()
+
+    if (dstLeft > size.width || dstLeft + dstW < 0 || dstTop > size.height || dstTop + dstH < 0) {
+        return
+    }
+
+    drawImage(
+        image = bitmap.asImageBitmap(),
+        srcOffset = IntOffset.Zero,
+        srcSize = IntSize(bitmap.width, bitmap.height),
+        dstOffset = IntOffset(dstLeft, dstTop),
+        dstSize = IntSize(dstW, dstH),
+        alpha = alpha,
+        filterQuality = FilterQuality.High
+    )
+}
+
 private fun DrawScope.drawForecastCloudAndPrecipField(
     markers: List<RegionalPrecipMarker>,
     forecastStepHours: Int,
@@ -1344,7 +1450,7 @@ private fun DrawScope.drawForecastCloudAndPrecipField(
             pos.y < -baseRadiusPx || pos.y > size.height + baseRadiusPx
         ) continue
 
-        val hourIdx = forecastStepHours.safeClamp(0, 23)
+        val hourIdx = forecastStepHours.safeClamp(0, RegionalPrecipMarker.MAX_FORECAST_HOURS)
         if (includeClouds) {
             val cloudPct = m.hourlyCloudCoverPct.getOrNull(hourIdx) ?: 0
             if (cloudPct >= 20) {

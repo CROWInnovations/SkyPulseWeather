@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import com.crowinnovations.skypulseweather.domain.ForecastCloudGrid
+import com.crowinnovations.skypulseweather.domain.ForecastGridCell
 import com.crowinnovations.skypulseweather.domain.GeoBounds
 import com.crowinnovations.skypulseweather.domain.HazardPolygonKind
 import com.crowinnovations.skypulseweather.domain.LatLonPoint
@@ -39,8 +41,10 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -48,7 +52,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class TileKind {
     BASE_MAP,
@@ -239,8 +246,8 @@ class RadarMapRepository @Inject constructor(
 
         val hazardsDeferred = async { fetchNwsHazardFeatures(bounds, safeCenterLat, safeCenterLon) }
         val cyclonesDeferred = async { fetchActiveTropicalCyclones() }
-        val precipDeferred = async {
-            fetchRegionalPrecipGrid(
+        val forecastFieldDeferred = async {
+            fetchRegionalForecastGridAndMarkers(
                 bounds = bounds,
                 centerLat = safeCenterLat,
                 centerLon = safeCenterLon,
@@ -250,11 +257,39 @@ class RadarMapRepository @Inject constructor(
             )
         }
 
+        val (precipMarkers, cloudGrid) = forecastFieldDeferred.await()
         RadarOverlayBundle(
             hazards = hazardsDeferred.await(),
             cyclones = cyclonesDeferred.await(),
-            precipMarkers = precipDeferred.await()
+            precipMarkers = precipMarkers,
+            forecastCloudGrid = cloudGrid
         )
+    }
+
+    fun getOrRenderForecastCloudBitmap(
+        grid: ForecastCloudGrid,
+        forecastStepHours: Int,
+        lightBaseMap: Boolean = false
+    ): Bitmap? {
+        val safeStep = forecastStepHours.safeClamp(1, RegionalPrecipMarker.MAX_FORECAST_HOURS)
+        val styleTag = if (lightBaseMap) "L" else "D"
+        val key = "FCST_CLOUD:${grid.cacheKey}:h$safeStep:$styleTag"
+        tileCache.get(key)?.let { if (!it.isRecycled) return it }
+        val rendered = runCatching { renderForecastCloudBitmap(grid, safeStep, lightBaseMap) }.getOrNull() ?: return null
+        tileCache.put(key, rendered)
+        return rendered
+    }
+
+    fun getOrRenderForecastPrecipBitmap(
+        grid: ForecastCloudGrid,
+        forecastStepHours: Int
+    ): Bitmap? {
+        val safeStep = forecastStepHours.safeClamp(1, RegionalPrecipMarker.MAX_FORECAST_HOURS)
+        val key = "FCST_PRECIP:${grid.cacheKey}:h$safeStep"
+        tileCache.get(key)?.let { if (!it.isRecycled) return it }
+        val rendered = runCatching { renderForecastPrecipBitmap(grid, safeStep) }.getOrNull() ?: return null
+        tileCache.put(key, rendered)
+        return rendered
     }
 
     private suspend fun fetchNwsHazardFeatures(
@@ -303,56 +338,55 @@ class RadarMapRepository @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
-    private suspend fun fetchRegionalPrecipGrid(
+    private suspend fun fetchRegionalForecastGridAndMarkers(
         bounds: GeoBounds,
         centerLat: Double,
         centerLon: Double,
         primaryName: String,
         primaryLat: Double,
         primaryLon: Double
-    ): List<RegionalPrecipMarker> = withContext(Dispatchers.IO) {
-        val latStep = ((bounds.northLat - bounds.southLat) * 0.28).safeClamp(0.18, 6.5)
-        val lonStep = ((abs(bounds.eastLon - bounds.westLon)).let { if (it < 0.05) 0.5 else it } * 0.28)
-            .safeClamp(0.22, 8.0)
+    ): Pair<List<RegionalPrecipMarker>, ForecastCloudGrid?> = withContext(Dispatchers.IO) {
+        val rows = 5
+        val cols = 5
+        val rawLatSpan = (bounds.northLat - bounds.southLat).coerceAtLeast(0.4)
+        val rawLonSpan = abs(bounds.eastLon - bounds.westLon).let { if (it < 0.05) 1.0 else it }
+        // Pad 28% beyond screen edges so 36h moving cloud shields glide smoothly onto and off the map
+        val halfLatSpan = (rawLatSpan * 0.64).safeClamp(0.45, 24.0)
+        val halfLonSpan = (rawLonSpan * 0.64).safeClamp(0.60, 36.0)
 
-        data class SampleSpec(val label: String, val lat: Double, val lon: Double, val isPrimary: Boolean)
+        val southLat = roundCoord2Km(RadarProjection.clampLatitude(centerLat - halfLatSpan).safeClamp(-80.0, 80.0))
+        val northLat = roundCoord2Km(RadarProjection.clampLatitude(centerLat + halfLatSpan).safeClamp(southLat + 0.30, 82.0))
+        val westLon = roundCoord2Km(centerLon - halfLonSpan)
+        val eastLon = roundCoord2Km(centerLon + halfLonSpan)
 
-        val candidates = mutableListOf(
-            SampleSpec(primaryName, primaryLat, primaryLon, isPrimary = true)
-        )
-        val offsets = listOf(
-            "NW" to (latStep to -lonStep),
-            "N" to (latStep to 0.0),
-            "NE" to (latStep to lonStep),
-            "W" to (0.0 to -lonStep),
-            "Center" to (0.0 to 0.0),
-            "E" to (0.0 to lonStep),
-            "SW" to (-latStep to -lonStep),
-            "S" to (-latStep to 0.0),
-            "SE" to (-latStep to lonStep)
-        )
-        for ((dir, delta) in offsets) {
-            val sLat = roundCoord2Km(
-                RadarProjection.clampLatitude(centerLat + delta.first)
-            )
-            val sLon = roundCoord2Km(
-                RadarProjection.normalizeLongitude(centerLon + delta.second)
-            )
-            val nearPrimary = abs(sLat - primaryLat) < latStep * 0.45 && abs(sLon - primaryLon) < lonStep * 0.45
-            if (!nearPrimary) {
-                candidates += SampleSpec("$dir Sector", sLat, sLon, isPrimary = false)
+        val latList = ArrayList<Double>(rows * cols + 1)
+        val lonList = ArrayList<Double>(rows * cols + 1)
+        for (r in 0 until rows) {
+            val fLat = r.toDouble() / (rows - 1).toDouble()
+            val gLat = roundCoord2Km(southLat + (northLat - southLat) * fLat)
+            for (c in 0 until cols) {
+                val fLon = c.toDouble() / (cols - 1).toDouble()
+                val gLon = roundCoord2Km(RadarProjection.normalizeLongitude(westLon + (eastLon - westLon) * fLon))
+                latList += gLat
+                lonList += gLon
             }
         }
+        val centerIdx = (rows / 2) * cols + (cols / 2)
+        val needSeparatePrimary = abs(latList[centerIdx] - primaryLat) > 0.04 ||
+            abs(lonList[centerIdx] - primaryLon) > 0.04
+        if (needSeparatePrimary) {
+            latList += primaryLat
+            lonList += primaryLon
+        }
 
-        val finalSpecs = candidates.take(9)
-        val latsParam = finalSpecs.joinToString(",") { String.format(Locale.US, "%.2f", it.lat) }
-        val lonsParam = finalSpecs.joinToString(",") { String.format(Locale.US, "%.2f", it.lon) }
+        val latsParam = latList.joinToString(",") { String.format(Locale.US, "%.2f", it) }
+        val lonsParam = lonList.joinToString(",") { String.format(Locale.US, "%.2f", it) }
 
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=$latsParam&longitude=$lonsParam" +
             "&daily=precipitation_sum,snowfall_sum,weather_code" +
-            "&hourly=precipitation,snowfall,cloud_cover" +
-            "&precipitation_unit=inch&forecast_days=2&timezone=GMT"
+            "&hourly=cloud_cover,cloud_cover_low,cloud_cover_high,precipitation,snowfall" +
+            "&precipitation_unit=inch&forecast_days=3&timezone=GMT"
 
         runCatching {
             val req = Request.Builder()
@@ -360,27 +394,101 @@ class RadarMapRepository @Inject constructor(
                 .header("Accept", "application/json")
                 .build()
             okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
-                val body = resp.body?.string() ?: return@use emptyList()
+                if (!resp.isSuccessful) return@use emptyList<RegionalPrecipMarker>() to null
+                val body = resp.body?.string() ?: return@use emptyList<RegionalPrecipMarker>() to null
                 val root = json.parseToJsonElement(body)
                 val items: List<JsonObject> = when (root) {
                     is JsonArray -> root.mapNotNull { it as? JsonObject }
                     is JsonObject -> listOf(root)
                     else -> emptyList()
                 }
-                items.mapIndexedNotNull { idx, obj ->
-                    val spec = finalSpecs.getOrNull(idx) ?: return@mapIndexedNotNull null
-                    parseOpenMeteoGridPoint(
-                        obj = obj,
-                        id = "pt_$idx",
-                        label = spec.label,
-                        lat = spec.lat,
-                        lon = spec.lon,
-                        isPrimary = spec.isPrimary
+                if (items.size < rows * cols) return@use emptyList<RegionalPrecipMarker>() to null
+
+                val nowUtcPrefix = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:", Locale.US)
+                    .withZone(ZoneOffset.UTC)
+                    .format(Instant.now())
+                val firstHourly = items.first()["hourly"] as? JsonObject
+                val timeArr = firstHourly?.get("time") as? JsonArray
+                val resolvedBaseIdx = timeArr?.indexOfFirst {
+                    it.jsonPrimitive.contentOrNull?.startsWith(nowUtcPrefix) == true
+                }?.takeIf { it >= 0 }
+                    ?: ((System.currentTimeMillis() / 3_600_000L) % 24L).toInt().safeClamp(0, 23)
+
+                val gridCells = ArrayList<ForecastGridCell>(rows * cols)
+                for (i in 0 until (rows * cols)) {
+                    gridCells += parseForecastGridCell(items[i], latList[i], lonList[i])
+                }
+
+                val gridKey = String.format(
+                    Locale.US,
+                    "%.2f_%.2f_%.2f_%.2f_h%d",
+                    southLat,
+                    northLat,
+                    westLon,
+                    eastLon,
+                    resolvedBaseIdx
+                )
+                val cloudGrid = ForecastCloudGrid(
+                    cacheKey = gridKey,
+                    rows = rows,
+                    cols = cols,
+                    southLat = southLat,
+                    northLat = northLat,
+                    westLon = westLon,
+                    eastLon = eastLon,
+                    baseUtcHourIndex = resolvedBaseIdx,
+                    cells = gridCells
+                )
+
+                val markers = mutableListOf<RegionalPrecipMarker>()
+                val primaryObj = if (needSeparatePrimary && items.size > rows * cols) {
+                    items[rows * cols]
+                } else {
+                    items[centerIdx]
+                }
+                markers += parseOpenMeteoGridPoint(
+                    obj = primaryObj,
+                    id = "pt_primary",
+                    label = primaryName,
+                    lat = primaryLat,
+                    lon = primaryLon,
+                    isPrimary = true,
+                    baseUtcHourIndex = resolvedBaseIdx
+                )
+
+                val sectorNodes = listOf(
+                    Triple("NW Sector", 3, 1),
+                    Triple("N Sector", 3, 2),
+                    Triple("NE Sector", 3, 3),
+                    Triple("W Sector", 2, 1),
+                    Triple("Center Sector", 2, 2),
+                    Triple("E Sector", 2, 3),
+                    Triple("SW Sector", 1, 1),
+                    Triple("S Sector", 1, 2),
+                    Triple("SE Sector", 1, 3)
+                )
+                val minLatSep = (northLat - southLat) * 0.14
+                val minLonSep = (eastLon - westLon) * 0.14
+                for ((label, rIdx, cIdx) in sectorNodes) {
+                    if (markers.size >= 9) break
+                    val flatIdx = rIdx * cols + cIdx
+                    val sLat = latList[flatIdx]
+                    val sLon = lonList[flatIdx]
+                    if (abs(sLat - primaryLat) < minLatSep && abs(sLon - primaryLon) < minLonSep) continue
+                    markers += parseOpenMeteoGridPoint(
+                        obj = items[flatIdx],
+                        id = "pt_${rIdx}_${cIdx}",
+                        label = label,
+                        lat = sLat,
+                        lon = sLon,
+                        isPrimary = false,
+                        baseUtcHourIndex = resolvedBaseIdx
                     )
                 }
+
+                markers to cloudGrid
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList<RegionalPrecipMarker>() to null)
     }
 
     companion object {
@@ -825,51 +933,336 @@ class RadarMapRepository @Inject constructor(
             return out
         }
 
+        private fun parseForecastGridCell(
+            obj: JsonObject,
+            lat: Double,
+            lon: Double
+        ): ForecastGridCell {
+            val hourly = obj["hourly"] as? JsonObject
+            val rawTotal = hourly?.get("cloud_cover") as? JsonArray
+            val rawLow = hourly?.get("cloud_cover_low") as? JsonArray
+            val rawHigh = hourly?.get("cloud_cover_high") as? JsonArray
+            val rawRain = hourly?.get("precipitation") as? JsonArray
+            val rawSnow = hourly?.get("snowfall") as? JsonArray
+
+            val len = maxOf(
+                rawTotal?.size ?: 0,
+                rawRain?.size ?: 0,
+                rawSnow?.size ?: 0
+            ).coerceAtMost(72)
+
+            val totalArr = IntArray(len) { idx ->
+                (rawTotal?.getOrNull(idx)?.jsonPrimitive?.intOrNull ?: 0).safeClamp(0, 100)
+            }
+            val lowArr = IntArray(len) { idx ->
+                (rawLow?.getOrNull(idx)?.jsonPrimitive?.intOrNull ?: 0).safeClamp(0, 100)
+            }
+            val highArr = IntArray(len) { idx ->
+                (rawHigh?.getOrNull(idx)?.jsonPrimitive?.intOrNull ?: 0).safeClamp(0, 100)
+            }
+            val rainArr = FloatArray(len) { idx ->
+                (rawRain?.getOrNull(idx)?.jsonPrimitive?.doubleOrNull ?: 0.0).toFloat().coerceAtLeast(0f)
+            }
+            val snowArr = FloatArray(len) { idx ->
+                (rawSnow?.getOrNull(idx)?.jsonPrimitive?.doubleOrNull ?: 0.0).toFloat().coerceAtLeast(0f)
+            }
+
+            return ForecastGridCell(
+                latitude = lat,
+                longitude = lon,
+                hourlyCloudCoverPct = totalArr,
+                hourlyLowCloudPct = lowArr,
+                hourlyHighCloudPct = highArr,
+                hourlyRainInches = rainArr,
+                hourlySnowInches = snowArr
+            )
+        }
+
         private fun parseOpenMeteoGridPoint(
             obj: JsonObject,
             id: String,
             label: String,
             lat: Double,
             lon: Double,
-            isPrimary: Boolean
+            isPrimary: Boolean,
+            baseUtcHourIndex: Int = 0
         ): RegionalPrecipMarker {
             val daily = obj["daily"] as? JsonObject
             val precipArr = daily?.get("precipitation_sum") as? JsonArray
             val snowArr = daily?.get("snowfall_sum") as? JsonArray
             val codeArr = daily?.get("weather_code") as? JsonArray
-
-            val day0Rain = precipArr?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: 0.0
-            val day1Rain = (precipArr?.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: 0.0) * 0.5
-            val day0Snow = snowArr?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: 0.0
-            val day1Snow = (snowArr?.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: 0.0) * 0.5
             val wmoCode = codeArr?.getOrNull(0)?.jsonPrimitive?.intOrNull ?: 0
 
             val hourly = obj["hourly"] as? JsonObject
-            val hCloud = (hourly?.get("cloud_cover") as? JsonArray)
-                ?.take(24)
+            val allCloud = (hourly?.get("cloud_cover") as? JsonArray)
                 ?.map { (it.jsonPrimitive.intOrNull ?: 0).safeClamp(0, 100) }
                 .orEmpty()
-            val hRain = (hourly?.get("precipitation") as? JsonArray)
-                ?.take(24)
+            val allRain = (hourly?.get("precipitation") as? JsonArray)
                 ?.map { (it.jsonPrimitive.doubleOrNull ?: 0.0).coerceAtLeast(0.0) }
                 .orEmpty()
-            val hSnow = (hourly?.get("snowfall") as? JsonArray)
-                ?.take(24)
+            val allSnow = (hourly?.get("snowfall") as? JsonArray)
                 ?.map { (it.jsonPrimitive.doubleOrNull ?: 0.0).coerceAtLeast(0.0) }
                 .orEmpty()
+
+            val startIdx = baseUtcHourIndex.safeClamp(0, (allCloud.size - 1).coerceAtLeast(0))
+            val endExclusive = (startIdx + RegionalPrecipMarker.MAX_FORECAST_HOURS + 1)
+                .coerceAtMost(maxOf(allCloud.size, allRain.size, allSnow.size))
+
+            // Slice hourly series starting at LIVE NOW (index 0 == LIVE NOW, index 1..36 == +1h..+36h)
+            val alignedCloud = if (allCloud.isNotEmpty() && startIdx < allCloud.size) {
+                allCloud.subList(startIdx, endExclusive.coerceAtMost(allCloud.size))
+            } else emptyList()
+            val alignedRain = if (allRain.isNotEmpty() && startIdx < allRain.size) {
+                allRain.subList(startIdx, endExclusive.coerceAtMost(allRain.size))
+            } else emptyList()
+            val alignedSnow = if (allSnow.isNotEmpty() && startIdx < allSnow.size) {
+                allSnow.subList(startIdx, endExclusive.coerceAtMost(allSnow.size))
+            } else emptyList()
+
+            val fallbackRain = (precipArr?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: 0.0) +
+                (precipArr?.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: 0.0) * 0.5
+            val fallbackSnow = (snowArr?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: 0.0) +
+                (snowArr?.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: 0.0) * 0.5
+
+            val sum36hRain = if (alignedRain.isNotEmpty()) alignedRain.sum() else fallbackRain
+            val sum36hSnow = if (alignedSnow.isNotEmpty()) alignedSnow.sum() else fallbackSnow
 
             return RegionalPrecipMarker(
                 id = id,
                 label = label,
                 point = LatLonPoint(lat, lon),
                 isPrimaryLocation = isPrimary,
-                expectedRainInches = (day0Rain + day1Rain).coerceAtLeast(0.0),
-                expectedSnowInches = (day0Snow + day1Snow).coerceAtLeast(0.0),
+                expectedRainInches = sum36hRain.coerceAtLeast(0.0),
+                expectedSnowInches = sum36hSnow.coerceAtLeast(0.0),
                 weatherCode = wmoCode,
-                hourlyCloudCoverPct = hCloud,
-                hourlyRainInches = hRain,
-                hourlySnowInches = hSnow
+                hourlyCloudCoverPct = alignedCloud,
+                hourlyRainInches = alignedRain,
+                hourlySnowInches = alignedSnow
             )
+        }
+
+        private fun sampleHermiteGridInt(
+            grid: ForecastCloudGrid,
+            fr: Float,
+            fc: Float,
+            hourIdx: Int,
+            selector: (ForecastGridCell) -> IntArray
+        ): Float {
+            val maxR = (grid.rows - 1).coerceAtLeast(0)
+            val maxC = (grid.cols - 1).coerceAtLeast(0)
+            val r0 = floor(fr).toInt().safeClamp(0, maxR)
+            val c0 = floor(fc).toInt().safeClamp(0, maxC)
+            val r1 = (r0 + 1).coerceAtMost(maxR)
+            val c1 = (c0 + 1).coerceAtMost(maxC)
+            val trRaw = (fr - r0).safeClamp(0f, 1f)
+            val tcRaw = (fc - c0).safeClamp(0f, 1f)
+            val tr = trRaw * trRaw * (3f - 2f * trRaw)
+            val tc = tcRaw * tcRaw * (3f - 2f * tcRaw)
+
+            fun v(r: Int, c: Int): Float {
+                val arr = selector(grid.cells[r * grid.cols + c])
+                if (arr.isEmpty()) return 0f
+                return arr[hourIdx.safeClamp(0, arr.lastIndex)].toFloat()
+            }
+
+            val bot = v(r0, c0) * (1f - tc) + v(r0, c1) * tc
+            val top = v(r1, c0) * (1f - tc) + v(r1, c1) * tc
+            return bot * (1f - tr) + top * tr
+        }
+
+        private fun sampleHermiteGridFloat(
+            grid: ForecastCloudGrid,
+            fr: Float,
+            fc: Float,
+            hourIdx: Int,
+            selector: (ForecastGridCell) -> FloatArray
+        ): Float {
+            val maxR = (grid.rows - 1).coerceAtLeast(0)
+            val maxC = (grid.cols - 1).coerceAtLeast(0)
+            val r0 = floor(fr).toInt().safeClamp(0, maxR)
+            val c0 = floor(fc).toInt().safeClamp(0, maxC)
+            val r1 = (r0 + 1).coerceAtMost(maxR)
+            val c1 = (c0 + 1).coerceAtMost(maxC)
+            val trRaw = (fr - r0).safeClamp(0f, 1f)
+            val tcRaw = (fc - c0).safeClamp(0f, 1f)
+            val tr = trRaw * trRaw * (3f - 2f * trRaw)
+            val tc = tcRaw * tcRaw * (3f - 2f * tcRaw)
+
+            fun v(r: Int, c: Int): Float {
+                val arr = selector(grid.cells[r * grid.cols + c])
+                if (arr.isEmpty()) return 0f
+                return arr[hourIdx.safeClamp(0, arr.lastIndex)]
+            }
+
+            val bot = v(r0, c0) * (1f - tc) + v(r0, c1) * tc
+            val top = v(r1, c0) * (1f - tc) + v(r1, c1) * tc
+            return bot * (1f - tr) + top * tr
+        }
+
+        private fun cloudBillowDetail(
+            lat: Double,
+            lon: Double,
+            forecastStepHours: Int,
+            latSpanDeg: Double
+        ): Float {
+            // Scale spatial frequency softly to viewport span and advect eastward so cloud shields visibly drift
+            val freq = (18.0 / latSpanDeg.safeClamp(1.2, 28.0)).safeClamp(0.8, 12.0)
+            val advLon = lon - forecastStepHours * (0.14 / freq.coerceAtLeast(0.8)) * 2.2
+            val advLat = lat - forecastStepHours * 0.025
+            val u = advLon * freq
+            val v = advLat * freq * 1.18
+            val n1 = sin(u * 1.7 + cos(v * 1.5)) * cos(v * 1.6 - sin(u * 1.3))
+            val n2 = sin(u * 3.6 - v * 2.9) * cos(u * 2.4 + v * 3.8) * 0.50
+            val n3 = sin(u * 7.1 + v * 6.3) * 0.25
+            return ((n1 + n2 + n3) / 1.75).toFloat().safeClamp(-1f, 1f)
+        }
+
+        internal fun renderForecastCloudBitmap(
+            grid: ForecastCloudGrid,
+            forecastStepHours: Int,
+            lightBaseMap: Boolean = false
+        ): Bitmap? {
+            if (grid.cells.size < grid.rows * grid.cols) return null
+            val size = 256
+            val pixels = IntArray(size * size)
+            val hourIdx = grid.baseUtcHourIndex + forecastStepHours.safeClamp(1, RegionalPrecipMarker.MAX_FORECAST_HOURS)
+
+            val northWy = RadarProjection.latToWorldY(grid.northLat)
+            val southWy = RadarProjection.latToWorldY(grid.southLat)
+            val latSpan = (grid.northLat - grid.southLat).coerceAtLeast(0.1)
+            val lonSpan = (grid.eastLon - grid.westLon).coerceAtLeast(0.1)
+            val maxR = (grid.rows - 1).toFloat()
+            val maxC = (grid.cols - 1).toFloat()
+
+            var anyVisible = false
+            for (py in 0 until size) {
+                val fy = py.toDouble() / (size - 1).toDouble()
+                val wy = northWy + (southWy - northWy) * fy
+                val lat = RadarProjection.worldYToLat(wy)
+                val fr = (((lat - grid.southLat) / latSpan) * maxR).toFloat().safeClamp(0f, maxR)
+
+                val edgeFadeY = (minOf(fy, 1.0 - fy) / 0.05).toFloat().safeClamp(0f, 1f)
+                val rowOff = py * size
+
+                for (px in 0 until size) {
+                    val fx = px.toDouble() / (size - 1).toDouble()
+                    val lon = grid.westLon + lonSpan * fx
+                    val fc = (fx * maxC).toFloat().safeClamp(0f, maxC)
+
+                    val totalPct = sampleHermiteGridInt(grid, fr, fc, hourIdx) { it.hourlyCloudCoverPct }
+                    val lowPct = sampleHermiteGridInt(grid, fr, fc, hourIdx) { it.hourlyLowCloudPct }
+                    val highPct = sampleHermiteGridInt(grid, fr, fc, hourIdx) { it.hourlyHighCloudPct }
+
+                    val weightedPct = maxOf(totalPct * 0.94f, lowPct * 1.05f, highPct * 0.72f)
+                    if (weightedPct < 8f) continue
+
+                    val billow = cloudBillowDetail(lat, lon, forecastStepHours, latSpan)
+                    val rawNorm = ((weightedPct - 8f) / 78f + billow * 0.18f).safeClamp(0f, 1f)
+                    if (rawNorm < 0.04f) continue
+
+                    val edgeFadeX = (minOf(fx, 1.0 - fx) / 0.05).toFloat().safeClamp(0f, 1f)
+                    val edgeMask = edgeFadeX * edgeFadeY
+                    // Smooth Hermite S-curve with distinct sunlit tops vs shadowed cloud bases
+                    val d = (rawNorm * rawNorm * (3f - 2f * rawNorm)) * edgeMask
+                    if (d < 0.02f) continue
+
+                    anyVisible = true
+                    if (lightBaseMap) {
+                        // Cool slate-silver clouds with high contrast against light cream/white Street Map
+                        val cloudAlpha = (d * 218f).roundToInt().safeClamp(1, 220)
+                        val outR = (92f + d * 48f).roundToInt().safeClamp(0, 255)
+                        val outG = (114f + d * 54f).roundToInt().safeClamp(0, 255)
+                        val outB = (148f + d * 58f).roundToInt().safeClamp(0, 255)
+                        pixels[rowOff + px] = (cloudAlpha shl 24) or (outR shl 16) or (outG shl 8) or outB
+                    } else {
+                        // Volumetric silver-pearl base -> bright white cloud tops on Satellite imagery
+                        val cloudAlpha = (d * 232f).roundToInt().safeClamp(1, 234)
+                        val outR = (214f + d * 41f).roundToInt().safeClamp(0, 255)
+                        val outG = (228f + d * 27f).roundToInt().safeClamp(0, 255)
+                        val outB = (245f + d * 10f).roundToInt().safeClamp(0, 255)
+                        pixels[rowOff + px] = (cloudAlpha shl 24) or (outR shl 16) or (outG shl 8) or outB
+                    }
+                }
+            }
+            if (!anyVisible) return null
+
+            val smoothed = blurPremultipliedArgbSeparable(pixels, size, size, radius = 3)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            bmp.setPixels(smoothed, 0, size, 0, 0, size, size)
+            return bmp
+        }
+
+        internal fun renderForecastPrecipBitmap(
+            grid: ForecastCloudGrid,
+            forecastStepHours: Int
+        ): Bitmap? {
+            if (grid.cells.size < grid.rows * grid.cols) return null
+            val size = 256
+            val pixels = IntArray(size * size)
+            val hourIdx = grid.baseUtcHourIndex + forecastStepHours.safeClamp(1, RegionalPrecipMarker.MAX_FORECAST_HOURS)
+
+            val northWy = RadarProjection.latToWorldY(grid.northLat)
+            val southWy = RadarProjection.latToWorldY(grid.southLat)
+            val latSpan = (grid.northLat - grid.southLat).coerceAtLeast(0.1)
+            val lonSpan = (grid.eastLon - grid.westLon).coerceAtLeast(0.1)
+            val maxR = (grid.rows - 1).toFloat()
+            val maxC = (grid.cols - 1).toFloat()
+
+            var anyPrecip = false
+            for (py in 0 until size) {
+                val fy = py.toDouble() / (size - 1).toDouble()
+                val wy = northWy + (southWy - northWy) * fy
+                val lat = RadarProjection.worldYToLat(wy)
+                val fr = (((lat - grid.southLat) / latSpan) * maxR).toFloat().safeClamp(0f, maxR)
+                val edgeFadeY = (minOf(fy, 1.0 - fy) / 0.06).toFloat().safeClamp(0f, 1f)
+                val rowOff = py * size
+
+                for (px in 0 until size) {
+                    val fx = px.toDouble() / (size - 1).toDouble()
+                    val lon = grid.westLon + lonSpan * fx
+                    val fc = (fx * maxC).toFloat().safeClamp(0f, maxC)
+
+                    val rainInHr = sampleHermiteGridFloat(grid, fr, fc, hourIdx) { it.hourlyRainInches }
+                    val snowInHr = sampleHermiteGridFloat(grid, fr, fc, hourIdx) { it.hourlySnowInches }
+                    if (rainInHr < 0.005f && snowInHr < 0.008f) continue
+
+                    val billow = cloudBillowDetail(lat, lon, forecastStepHours, latSpan) * 0.16f + 1.0f
+                    val edgeFadeX = (minOf(fx, 1.0 - fx) / 0.06).toFloat().safeClamp(0f, 1f)
+                    val edgeMask = edgeFadeX * edgeFadeY
+
+                    if (snowInHr >= 0.008f) {
+                        val sNorm = ((snowInHr * billow) / 0.22f).safeClamp(0f, 1f)
+                        val a = (sNorm * 185f * edgeMask).roundToInt().safeClamp(0, 195)
+                        if (a >= 12) {
+                            anyPrecip = true
+                            val r = (56f + sNorm * 168f).roundToInt().safeClamp(0, 255)
+                            val g = (189f + sNorm * 53f).roundToInt().safeClamp(0, 255)
+                            val b = (248f + sNorm * 6f).roundToInt().safeClamp(0, 255)
+                            pixels[rowOff + px] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                        }
+                    } else {
+                        val adjRain = (rainInHr * billow).coerceAtLeast(0f)
+                        val rNorm = (adjRain / 0.28f).safeClamp(0f, 1f)
+                        val a = ((0.22f + rNorm * 0.68f) * 210f * edgeMask).roundToInt().safeClamp(0, 205)
+                        if (a >= 12) {
+                            anyPrecip = true
+                            val (r, g, b) = when {
+                                adjRain >= 0.24f -> Triple(239, 68, 68)
+                                adjRain >= 0.12f -> Triple(249, 115, 22)
+                                adjRain >= 0.05f -> Triple(234, 179, 8)
+                                else -> Triple(34, 197, 94)
+                            }
+                            pixels[rowOff + px] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                        }
+                    }
+                }
+            }
+            if (!anyPrecip) return null
+
+            val smoothed = blurPremultipliedArgbSeparable(pixels, size, size, radius = 3)
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            bmp.setPixels(smoothed, 0, size, 0, 0, size, size)
+            return bmp
         }
 
         private fun parseGeoJsonRings(geometryElem: JsonElement?): List<List<LatLonPoint>> {
@@ -948,5 +1341,6 @@ class RadarMapRepository @Inject constructor(
 data class RadarOverlayBundle(
     val hazards: List<SevereHazardFeature> = emptyList(),
     val cyclones: List<TropicalCycloneFeature> = emptyList(),
-    val precipMarkers: List<RegionalPrecipMarker> = emptyList()
+    val precipMarkers: List<RegionalPrecipMarker> = emptyList(),
+    val forecastCloudGrid: ForecastCloudGrid? = null
 )

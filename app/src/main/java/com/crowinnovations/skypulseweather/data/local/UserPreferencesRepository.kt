@@ -49,7 +49,7 @@ data class AppPreferences(
     val fullScreenTempFontSizeSp: Float = UserPreferencesRepository.DEFAULT_FULL_SCREEN_TEMP_FONT_SP,
     val fullScreenTempFontStyle: DisplayFontStyle = UserPreferencesRepository.DEFAULT_FULL_SCREEN_TEMP_FONT_STYLE,
     val fullScreenTempTextColorArgb: Int = DisplayTextColor.WHITE.argb,
-    val forecastTransparencyDeltaPct: Int = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_DELTA_PCT,
+    val forecastTransparencyPct: Int = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT,
     val forecastBackingTone: BackingTone = BackingTone.DEFAULT,
     val forecastFontSizeSp: Float = UserPreferencesRepository.DEFAULT_FORECAST_FONT_SP,
     // Widget Display settings
@@ -58,15 +58,16 @@ data class AppPreferences(
     val widgetTimeFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_TIME_FONT_SP,
     val widgetTimeFontStyle: DisplayFontStyle = UserPreferencesRepository.DEFAULT_WIDGET_TIME_FONT_STYLE,
     val widgetTimeTextColorArgb: Int = UserPreferencesRepository.DEFAULT_WIDGET_TIME_COLOR_ARGB,
+    val widgetTimeTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT,
     val widgetTempFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_TEMP_FONT_SP,
     val widgetTempFontStyle: DisplayFontStyle = UserPreferencesRepository.DEFAULT_WIDGET_TEMP_FONT_STYLE,
     val widgetTempTextColorArgb: Int = UserPreferencesRepository.DEFAULT_WIDGET_TEMP_COLOR_ARGB,
     val widgetDetailsFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_FONT_SP,
-    val widgetDetailsTransparencyDeltaPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT,
+    val widgetDetailsTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT,
     val widgetDetailsBackingTone: BackingTone = BackingTone.DEFAULT,
     val widgetForecastDayOffset: Int = 0,
     val widgetDataFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_DATA_FONT_SP,
-    val widgetSliderTransparencyDeltaPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT,
+    val widgetSliderTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT,
     val widgetSliderBackingTone: BackingTone = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_BACKING_TONE
 )
 
@@ -106,6 +107,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_FULL_SCREEN_TEMP_FONT_SP_F = floatPreferencesKey("full_screen_temp_font_sp_f")
         private val KEY_FULL_SCREEN_TEMP_FONT_STYLE = stringPreferencesKey("full_screen_temp_font_style")
         private val KEY_FULL_SCREEN_TEMP_COLOR_ARGB = intPreferencesKey("full_screen_temp_text_color_argb")
+        private val KEY_FORECAST_TRANSPARENCY_PCT = intPreferencesKey("forecast_transparency_pct")
         private val KEY_FORECAST_TRANSPARENCY_DELTA_PCT = intPreferencesKey("forecast_transparency_delta_pct")
         private val KEY_FORECAST_BACKING_TONE = stringPreferencesKey("forecast_backing_tone")
         private val KEY_FORECAST_FONT_SP_F = floatPreferencesKey("full_screen_forecast_font_sp_f")
@@ -116,15 +118,19 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_WIDGET_TIME_FONT_SP_F = floatPreferencesKey("widget_time_font_sp_f")
         private val KEY_WIDGET_TIME_FONT_STYLE = stringPreferencesKey("widget_time_font_style")
         private val KEY_WIDGET_TIME_COLOR_ARGB = intPreferencesKey("widget_time_text_color_argb")
+        private val KEY_WIDGET_TIME_TRANSPARENCY_PCT = intPreferencesKey("widget_time_transparency_pct")
+        private val KEY_WIDGET_TIME_TRANSPARENCY_DELTA_PCT = intPreferencesKey("widget_time_transparency_delta_pct")
         private val KEY_WIDGET_TEMP_FONT_SP_F = floatPreferencesKey("widget_temp_font_sp_f")
         private val KEY_WIDGET_TEMP_FONT_STYLE = stringPreferencesKey("widget_temp_font_style")
         private val KEY_WIDGET_TEMP_TEXT_COLOR = stringPreferencesKey("widget_temp_text_color")
         private val KEY_WIDGET_TEMP_TEXT_COLOR_ARGB = intPreferencesKey("widget_temp_text_color_argb")
         private val KEY_WIDGET_DETAILS_FONT_SP_F = floatPreferencesKey("widget_details_font_sp_f")
+        private val KEY_WIDGET_DETAILS_TRANSPARENCY_PCT = intPreferencesKey("widget_details_transparency_pct")
         private val KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT = intPreferencesKey("widget_details_transparency_delta_pct")
         private val KEY_WIDGET_DETAILS_BACKING_TONE = stringPreferencesKey("widget_details_backing_tone")
         private val KEY_WIDGET_DAY_OFFSET = intPreferencesKey("widget_forecast_day_offset")
         private val KEY_WIDGET_DATA_FONT_SP_F = floatPreferencesKey("widget_data_font_sp_f")
+        private val KEY_WIDGET_SLIDER_TRANSPARENCY_PCT = intPreferencesKey("widget_slider_transparency_pct")
         private val KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT = intPreferencesKey("widget_slider_transparency_delta_pct")
         private val KEY_WIDGET_SLIDER_BACKING_TONE = stringPreferencesKey("widget_slider_backing_tone")
 
@@ -157,16 +163,19 @@ class UserPreferencesRepository @Inject constructor(
         val DEFAULT_WIDGET_TIME_FONT_STYLE = DisplayFontStyle.SERIF
         const val DEFAULT_WIDGET_TIME_COLOR_ARGB = 0xFF18FF18.toInt()
 
+        // Universal 0% (solid shading) -> 100% (completely invisible shading & outline) slider bounds
+        const val MIN_TRANSPARENCY_PCT = 0
+        const val MAX_TRANSPARENCY_PCT = 100
+        const val DEFAULT_FORECAST_TRANSPARENCY_PCT = 45
+        const val DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT = 85
+        const val DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT = 86
+        const val DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT = 80
+
         const val MIN_WIDGET_TEMP_FONT_SP = 20.0f
         const val MAX_WIDGET_TEMP_FONT_SP = 74.0f
         const val DEFAULT_WIDGET_TEMP_FONT_SP = 60.0f
         val DEFAULT_WIDGET_TEMP_FONT_STYLE = DisplayFontStyle.DEFAULT
         const val DEFAULT_WIDGET_TEMP_COLOR_ARGB = 0xFF6AFF25.toInt()
-
-        const val MIN_FORECAST_TRANSPARENCY_DELTA_PCT = -60
-        const val MAX_FORECAST_TRANSPARENCY_DELTA_PCT = 60
-        const val DEFAULT_FORECAST_TRANSPARENCY_DELTA_PCT = 0
-        const val FORECAST_TRANSPARENCY_STEP_PCT = 10
 
         const val MIN_FORECAST_FONT_SP = 7.0f
         const val MAX_FORECAST_FONT_SP = 22.0f
@@ -174,22 +183,70 @@ class UserPreferencesRepository @Inject constructor(
 
         const val MIN_WIDGET_DETAILS_FONT_SP = 7.0f
         const val MAX_WIDGET_DETAILS_FONT_SP = 18.0f
-        const val DEFAULT_WIDGET_DETAILS_FONT_SP = 10.0f
-
-        const val MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT = -60
-        const val MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT = 60
-        const val DEFAULT_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT = 0
-        const val WIDGET_DETAILS_TRANSPARENCY_STEP_PCT = 10
+        const val DEFAULT_WIDGET_DETAILS_FONT_SP = 11.0f
 
         const val MIN_WIDGET_DATA_FONT_SP = 7.0f
         const val MAX_WIDGET_DATA_FONT_SP = 17.0f
         const val DEFAULT_WIDGET_DATA_FONT_SP = 9.0f
 
-        const val MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT = -60
-        const val MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT = 60
-        const val DEFAULT_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT = 10
-        const val WIDGET_SLIDER_TRANSPARENCY_STEP_PCT = 10
-        val DEFAULT_WIDGET_SLIDER_BACKING_TONE = BackingTone.DARKEN
+        val DEFAULT_WIDGET_SLIDER_BACKING_TONE = BackingTone.DEFAULT
+
+        internal fun migrateLegacyForecastDeltaToPct(legacyDelta: Int): Int {
+            val safe = legacyDelta.safeClamp(-60, 60)
+            return if (safe == 0) {
+                DEFAULT_FORECAST_TRANSPARENCY_PCT
+            } else {
+                (DEFAULT_FORECAST_TRANSPARENCY_PCT + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            }
+        }
+
+        internal fun migrateLegacyWidgetDetailsDeltaToPct(legacyDelta: Int, tone: BackingTone): Int {
+            val safe = legacyDelta.safeClamp(-60, 60)
+            return when (tone) {
+                BackingTone.DEFAULT -> when {
+                    safe == -10 -> DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
+                    safe >= 0 -> MAX_TRANSPARENCY_PCT
+                    else -> {
+                        val legacyAlpha = (-safe / 100f * 1.45f).safeClamp(0f, 0.90f)
+                        (100f - legacyAlpha * 100f).roundToInt().safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                    }
+                }
+                BackingTone.DARKEN -> (50 + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                BackingTone.LIGHTEN -> (66 + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            }
+        }
+
+        internal fun migrateLegacyWidgetSliderDeltaToPct(legacyDelta: Int, tone: BackingTone): Int {
+            val safe = legacyDelta.safeClamp(-60, 60)
+            return when (tone) {
+                BackingTone.DEFAULT -> if (safe == 20) {
+                    DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+                } else {
+                    (66 + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                }
+                BackingTone.DARKEN -> if (safe == 20) {
+                    64
+                } else {
+                    (44 + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                }
+                BackingTone.LIGHTEN -> if (safe == 20) {
+                    DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+                } else {
+                    (66 + safe).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                }
+            }
+        }
+
+        internal fun migrateLegacyWidgetTimeDeltaToPct(legacyDelta: Int): Int {
+            val safe = legacyDelta.safeClamp(-60, 100)
+            return when {
+                safe == 80 -> DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT
+                safe >= 100 -> MAX_TRANSPARENCY_PCT
+                safe == 0 -> 36
+                safe > 0 -> (36f + (safe / 100f) * 64f).roundToInt().safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+                else -> (36f * (1f + safe / 60f)).roundToInt().safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            }
+        }
 
         private fun widgetBindingKey(appWidgetId: Int) =
             longPreferencesKey("widget_loc_$appWidgetId")
@@ -241,11 +298,14 @@ class UserPreferencesRepository @Inject constructor(
         val fsTempColorArgb = (prefs[KEY_FULL_SCREEN_TEMP_COLOR_ARGB] ?: DisplayTextColor.WHITE.argb) or 0xFF000000.toInt()
 
         // Full Screen Forecast Cards
-        val safeTransparencyDeltaPct = (prefs[KEY_FORECAST_TRANSPARENCY_DELTA_PCT] ?: DEFAULT_FORECAST_TRANSPARENCY_DELTA_PCT)
-            .safeClamp(MIN_FORECAST_TRANSPARENCY_DELTA_PCT, MAX_FORECAST_TRANSPARENCY_DELTA_PCT)
         val fsBackingTone = runCatching {
             BackingTone.valueOf(prefs[KEY_FORECAST_BACKING_TONE] ?: BackingTone.DEFAULT.name)
         }.getOrDefault(BackingTone.DEFAULT)
+        val safeForecastTransparencyPct = (
+            prefs[KEY_FORECAST_TRANSPARENCY_PCT]
+                ?: prefs[KEY_FORECAST_TRANSPARENCY_DELTA_PCT]?.let(::migrateLegacyForecastDeltaToPct)
+                ?: DEFAULT_FORECAST_TRANSPARENCY_PCT
+            ).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
         val safeForecastFontSp = (
             prefs[KEY_FORECAST_FONT_SP_F]
                 ?: prefs[KEY_FORECAST_FONT_BOOST_SP_LEGACY]?.let { LEGACY_BASE_FONT_SP + it.toFloat() }
@@ -285,6 +345,11 @@ class UserPreferencesRepository @Inject constructor(
                 ?: legacyTimeColor?.argb
                 ?: DEFAULT_WIDGET_TIME_COLOR_ARGB
             ) or 0xFF000000.toInt()
+        val safeWidgetTimeTransparencyPct = (
+            prefs[KEY_WIDGET_TIME_TRANSPARENCY_PCT]
+                ?: prefs[KEY_WIDGET_TIME_TRANSPARENCY_DELTA_PCT]?.let(::migrateLegacyWidgetTimeDeltaToPct)
+                ?: DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT
+            ).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
 
         // Widget Temperature
         val safeWidgetTempSp = (
@@ -309,13 +374,16 @@ class UserPreferencesRepository @Inject constructor(
             prefs[KEY_WIDGET_DETAILS_FONT_SP_F]
                 ?: DEFAULT_WIDGET_DETAILS_FONT_SP
             ).snapHalfSp().safeClamp(MIN_WIDGET_DETAILS_FONT_SP, MAX_WIDGET_DETAILS_FONT_SP)
-        val safeWidgetDetailsTransparency = (
-            prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT]
-                ?: DEFAULT_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT
-            ).safeClamp(MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
         val widgetDetailsTone = runCatching {
             BackingTone.valueOf(prefs[KEY_WIDGET_DETAILS_BACKING_TONE] ?: BackingTone.DEFAULT.name)
         }.getOrDefault(BackingTone.DEFAULT)
+        val safeWidgetDetailsTransparencyPct = (
+            prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_PCT]
+                ?: prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT]?.let {
+                    migrateLegacyWidgetDetailsDeltaToPct(it, widgetDetailsTone)
+                }
+                ?: DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
+            ).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
 
         // Widget 10-Day Forecast Slider
         val safeDayOffset = (prefs[KEY_WIDGET_DAY_OFFSET] ?: 0).safeClamp(0, 5)
@@ -324,13 +392,16 @@ class UserPreferencesRepository @Inject constructor(
                 ?: prefs[KEY_WIDGET_DATA_FONT_DELTA_SP_LEGACY]?.let { LEGACY_BASE_FONT_SP + it.toFloat() }
                 ?: DEFAULT_WIDGET_DATA_FONT_SP
             ).snapHalfSp().safeClamp(MIN_WIDGET_DATA_FONT_SP, MAX_WIDGET_DATA_FONT_SP)
-        val safeWidgetSliderTransparency = (
-            prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT]
-                ?: DEFAULT_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT
-            ).safeClamp(MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
         val widgetSliderTone = runCatching {
             BackingTone.valueOf(prefs[KEY_WIDGET_SLIDER_BACKING_TONE] ?: DEFAULT_WIDGET_SLIDER_BACKING_TONE.name)
         }.getOrDefault(DEFAULT_WIDGET_SLIDER_BACKING_TONE)
+        val safeWidgetSliderTransparencyPct = (
+            prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_PCT]
+                ?: prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT]?.let {
+                    migrateLegacyWidgetSliderDeltaToPct(it, widgetSliderTone)
+                }
+                ?: DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+            ).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
 
         AppPreferences(
             tempUnit = unit,
@@ -346,7 +417,7 @@ class UserPreferencesRepository @Inject constructor(
             fullScreenTempFontSizeSp = fsTempSp,
             fullScreenTempFontStyle = fsTempStyle,
             fullScreenTempTextColorArgb = fsTempColorArgb,
-            forecastTransparencyDeltaPct = safeTransparencyDeltaPct,
+            forecastTransparencyPct = safeForecastTransparencyPct,
             forecastBackingTone = fsBackingTone,
             forecastFontSizeSp = safeForecastFontSp,
             widgetShowTimeDisplay = wShowTime,
@@ -354,15 +425,16 @@ class UserPreferencesRepository @Inject constructor(
             widgetTimeFontSizeSp = wTimeFontSp,
             widgetTimeFontStyle = wTimeStyle,
             widgetTimeTextColorArgb = wTimeColorArgb,
+            widgetTimeTransparencyPct = safeWidgetTimeTransparencyPct,
             widgetTempFontSizeSp = safeWidgetTempSp,
             widgetTempFontStyle = widgetTempStyle,
             widgetTempTextColorArgb = widgetTempColorArgb,
             widgetDetailsFontSizeSp = safeWidgetDetailsFontSp,
-            widgetDetailsTransparencyDeltaPct = safeWidgetDetailsTransparency,
+            widgetDetailsTransparencyPct = safeWidgetDetailsTransparencyPct,
             widgetDetailsBackingTone = widgetDetailsTone,
             widgetForecastDayOffset = safeDayOffset,
             widgetDataFontSizeSp = safeWidgetDataFontSp,
-            widgetSliderTransparencyDeltaPct = safeWidgetSliderTransparency,
+            widgetSliderTransparencyPct = safeWidgetSliderTransparencyPct,
             widgetSliderBackingTone = widgetSliderTone
         )
     }
@@ -439,12 +511,10 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     // Full Screen Forecast setters
-    suspend fun adjustForecastTransparencyDelta(deltaPct: Int) {
+    suspend fun setForecastTransparencyPct(pct: Int) {
         dataStore.edit { prefs ->
-            val current = (prefs[KEY_FORECAST_TRANSPARENCY_DELTA_PCT] ?: DEFAULT_FORECAST_TRANSPARENCY_DELTA_PCT)
-                .safeClamp(MIN_FORECAST_TRANSPARENCY_DELTA_PCT, MAX_FORECAST_TRANSPARENCY_DELTA_PCT)
-            prefs[KEY_FORECAST_TRANSPARENCY_DELTA_PCT] = (current + deltaPct)
-                .safeClamp(MIN_FORECAST_TRANSPARENCY_DELTA_PCT, MAX_FORECAST_TRANSPARENCY_DELTA_PCT)
+            prefs[KEY_FORECAST_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            prefs.remove(KEY_FORECAST_TRANSPARENCY_DELTA_PCT)
         }
     }
 
@@ -501,6 +571,13 @@ class UserPreferencesRepository @Inject constructor(
         dataStore.edit { it[KEY_WIDGET_TIME_COLOR_ARGB] = argb or 0xFF000000.toInt() }
     }
 
+    suspend fun setWidgetTimeTransparencyPct(pct: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIDGET_TIME_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            prefs.remove(KEY_WIDGET_TIME_TRANSPARENCY_DELTA_PCT)
+        }
+    }
+
     // Widget Temperature setters
     suspend fun adjustWidgetTempFontSize(deltaSp: Float) {
         dataStore.edit { prefs ->
@@ -535,14 +612,10 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun adjustWidgetDetailsTransparencyDelta(deltaPct: Int) {
+    suspend fun setWidgetDetailsTransparencyPct(pct: Int) {
         dataStore.edit { prefs ->
-            val current = (
-                prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT]
-                    ?: DEFAULT_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT
-                ).safeClamp(MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
-            prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT] = (current + deltaPct)
-                .safeClamp(MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
+            prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            prefs.remove(KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
         }
     }
 
@@ -569,19 +642,102 @@ class UserPreferencesRepository @Inject constructor(
         }
     }
 
-    suspend fun adjustWidgetSliderTransparencyDelta(deltaPct: Int) {
+    suspend fun setWidgetSliderTransparencyPct(pct: Int) {
         dataStore.edit { prefs ->
-            val current = (
-                prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT]
-                    ?: DEFAULT_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT
-                ).safeClamp(MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
-            prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT] = (current + deltaPct)
-                .safeClamp(MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT, MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
+            prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
+            prefs.remove(KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
         }
     }
 
     suspend fun setWidgetSliderBackingTone(tone: BackingTone) {
         dataStore.edit { it[KEY_WIDGET_SLIDER_BACKING_TONE] = tone.name }
+    }
+
+    // Atomic Section Reset-to-Default handlers (all 8 customizable Settings sections)
+    suspend fun resetGeneralUnitsSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_TEMP_UNIT] = TempUnit.FAHRENHEIT.name
+            prefs[KEY_WIND_UNIT] = WindUnit.MPH.name
+        }
+    }
+
+    suspend fun resetFullScreenForecastThemeSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = ThemeMode.SYSTEM.name
+            prefs[KEY_FORECAST_BACKING_TONE] = BackingTone.DEFAULT.name
+            prefs[KEY_FORECAST_TRANSPARENCY_PCT] = DEFAULT_FORECAST_TRANSPARENCY_PCT
+            prefs[KEY_FORECAST_FONT_SP_F] = DEFAULT_FORECAST_FONT_SP
+            prefs.remove(KEY_FORECAST_TRANSPARENCY_DELTA_PCT)
+            prefs.remove(KEY_FORECAST_FONT_BOOST_SP_LEGACY)
+        }
+    }
+
+    suspend fun resetFullScreenTempSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULL_SCREEN_TEMP_FONT_SP_F] = DEFAULT_FULL_SCREEN_TEMP_FONT_SP
+            prefs[KEY_FULL_SCREEN_TEMP_FONT_STYLE] = DEFAULT_FULL_SCREEN_TEMP_FONT_STYLE.name
+            prefs[KEY_FULL_SCREEN_TEMP_COLOR_ARGB] = DisplayTextColor.WHITE.argb
+            prefs.remove(KEY_FULL_SCREEN_TEMP_FONT_SP_LEGACY)
+        }
+    }
+
+    suspend fun resetFullScreenTimeSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULL_SCREEN_SHOW_TIME] = DEFAULT_FULL_SCREEN_SHOW_TIME
+            prefs[KEY_FULL_SCREEN_DATE_POSITION] = DEFAULT_FULL_SCREEN_DATE_POSITION.name
+            prefs[KEY_FULL_SCREEN_TIME_FONT_SP_F] = DEFAULT_TIME_FONT_SP
+            prefs[KEY_FULL_SCREEN_TIME_FONT_STYLE] = DisplayFontStyle.DEFAULT.name
+            prefs[KEY_FULL_SCREEN_TIME_COLOR_ARGB] = DisplayTextColor.WHITE.argb
+            prefs.remove(KEY_FULL_SCREEN_TIME_FONT_SP_LEGACY)
+        }
+    }
+
+    suspend fun resetWidgetDetailsSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIDGET_DETAILS_FONT_SP_F] = DEFAULT_WIDGET_DETAILS_FONT_SP
+            prefs[KEY_WIDGET_DETAILS_BACKING_TONE] = BackingTone.DEFAULT.name
+            prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_PCT] = DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
+            prefs.remove(KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
+        }
+    }
+
+    suspend fun resetWidgetSliderSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIDGET_DATA_FONT_SP_F] = DEFAULT_WIDGET_DATA_FONT_SP
+            prefs[KEY_WIDGET_SLIDER_BACKING_TONE] = DEFAULT_WIDGET_SLIDER_BACKING_TONE.name
+            prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_PCT] = DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+            prefs.remove(KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
+            prefs.remove(KEY_WIDGET_DATA_FONT_DELTA_SP_LEGACY)
+        }
+    }
+
+    suspend fun resetWidgetTempSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIDGET_TEMP_FONT_SP_F] = DEFAULT_WIDGET_TEMP_FONT_SP
+            prefs[KEY_WIDGET_TEMP_FONT_STYLE] = DEFAULT_WIDGET_TEMP_FONT_STYLE.name
+            prefs[KEY_WIDGET_TEMP_TEXT_COLOR_ARGB] = DEFAULT_WIDGET_TEMP_COLOR_ARGB
+            prefs.remove(KEY_WIDGET_TEMP_FONT_SIZE_SP_LEGACY)
+            prefs.remove(KEY_WIDGET_TEMP_TEXT_COLOR)
+        }
+    }
+
+    suspend fun resetWidgetTimeSection() {
+        dataStore.edit { prefs ->
+            prefs[KEY_WIDGET_SHOW_TIME] = DEFAULT_WIDGET_SHOW_TIME
+            prefs[KEY_WIDGET_DATE_POSITION] = DEFAULT_WIDGET_DATE_POSITION.name
+            prefs[KEY_WIDGET_TIME_FONT_SP_F] = DEFAULT_WIDGET_TIME_FONT_SP
+            prefs[KEY_WIDGET_TIME_FONT_STYLE] = DEFAULT_WIDGET_TIME_FONT_STYLE.name
+            prefs[KEY_WIDGET_TIME_COLOR_ARGB] = DEFAULT_WIDGET_TIME_COLOR_ARGB
+            prefs[KEY_WIDGET_TIME_TRANSPARENCY_PCT] = DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT
+            prefs.remove(KEY_WIDGET_TIME_TRANSPARENCY_DELTA_PCT)
+            prefs.remove(KEY_WIDGET_TIME_FONT_SP_LEGACY)
+            prefs.remove(KEY_LEGACY_SHOW_TIME_DISPLAY)
+            prefs.remove(KEY_LEGACY_DATE_DISPLAY_POSITION)
+            prefs.remove(KEY_LEGACY_TIME_FONT_SIZE_SP)
+            prefs.remove(KEY_LEGACY_TIME_FONT_STYLE)
+            prefs.remove(KEY_LEGACY_TIME_TEXT_COLOR)
+            prefs.remove(KEY_LEGACY_TIME_TEXT_COLOR_ARGB)
+        }
     }
 
     suspend fun setActiveLocationId(locationId: Long) {

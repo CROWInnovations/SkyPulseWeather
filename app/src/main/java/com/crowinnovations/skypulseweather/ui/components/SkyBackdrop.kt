@@ -250,9 +250,11 @@ fun SkyBackdrop(
 
             val isDynamicSolarDay = isDay && !hasTornadoWarning &&
                 (condition == WeatherCondition.CLEAR_DAY || condition == WeatherCondition.PARTLY_CLOUDY_DAY)
+            val isDaytimeOvercast = isDay && !hasTornadoWarning &&
+                (condition == WeatherCondition.OVERCAST || condition == WeatherCondition.FOG)
             val topReservedFrac = (minTopClearancePx / h.coerceAtLeast(1f)).safeClamp(0f, 0.32f)
             val fullScreenHorizonFrac = if (isLandscape) 0.62f else 0.402f
-            val dynamicSunPos = if (isDynamicSolarDay) {
+            val dynamicSunPos = if (isDynamicSolarDay || isDaytimeOvercast) {
                 val pos = SolarSkyRenderer.computeSolarArcPosition(
                     w = w,
                     h = h,
@@ -262,15 +264,27 @@ fun SkyBackdrop(
                     horizonFraction = fullScreenHorizonFrac
                 )
                 drawIntoCanvas { c ->
-                    SolarSkyRenderer.drawDaylightSkyBackdrop(
-                        canvas = c.nativeCanvas,
-                        w = w,
-                        h = h,
-                        dayProgress = dayProgress,
-                        solarElevation = solarElevation,
-                        pos = pos,
-                        sunIntensityScale = if (condition == WeatherCondition.CLEAR_DAY) 1.0f else 0.88f
-                    )
+                    if (isDaytimeOvercast) {
+                        SolarSkyRenderer.drawDaytimeOvercastBackdrop(
+                            canvas = c.nativeCanvas,
+                            w = w,
+                            h = h,
+                            dayProgress = dayProgress,
+                            solarElevation = solarElevation,
+                            pos = pos,
+                            isFog = condition == WeatherCondition.FOG
+                        )
+                    } else {
+                        SolarSkyRenderer.drawDaylightSkyBackdrop(
+                            canvas = c.nativeCanvas,
+                            w = w,
+                            h = h,
+                            dayProgress = dayProgress,
+                            solarElevation = solarElevation,
+                            pos = pos,
+                            sunIntensityScale = if (condition == WeatherCondition.CLEAR_DAY) 1.0f else 0.90f
+                        )
+                    }
                 }
                 pos
             } else {
@@ -279,8 +293,8 @@ fun SkyBackdrop(
 
             // Readability scrim behind foreground celestial & cloud layers
             drawRect(
-                color = if (isDynamicSolarDay) {
-                    palette.scrimOverlay.copy(alpha = (palette.scrimOverlay.alpha * 0.55f).safeClamp(0.06f, 0.24f))
+                color = if (isDynamicSolarDay || isDaytimeOvercast) {
+                    palette.scrimOverlay.copy(alpha = (palette.scrimOverlay.alpha * 0.50f).safeClamp(0.06f, 0.20f))
                 } else {
                     palette.scrimOverlay
                 }
@@ -543,26 +557,15 @@ fun SkyBackdrop(
                                 w = w,
                                 h = h,
                                 isSunrise = solarPhase == SolarPhase.SUNRISE,
-                                intensity = safeTwilight * 0.55f,
+                                intensity = safeTwilight * 0.38f,
                                 sunAnchor = null,
                                 sunRadius = 0f
                             )
-                        } else {
-                            // Keep midday overcast cool daylight grey-blue rather than warm sunset-peach
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        Color(0x521E293B),
-                                        Color(0x781E293B)
-                                    ),
-                                    startY = h * 0.52f,
-                                    endY = h
-                                ),
-                                topLeft = Offset(0f, h * 0.52f),
-                                size = Size(w, h * 0.48f)
-                            )
                         }
+                        val overcastLight = Offset(
+                            dynamicSunPos?.sunX ?: (w * 0.65f),
+                            (dynamicSunPos?.sunY ?: (h * 0.14f)).coerceAtMost(h * 0.36f)
+                        )
                         drawDriftingVolumetricCloud(
                             wisp = volumetricCloudWisp0,
                             w = w,
@@ -570,8 +573,8 @@ fun SkyBackdrop(
                             progress = cloudPhase,
                             yCenterFrac = 0.24f,
                             widthFrac = 0.88f,
-                            baseAlpha = 0.54f,
-                            lightSource = Offset(w * 0.65f, h * 0.10f),
+                            baseAlpha = 0.62f,
+                            lightSource = overcastLight,
                             isMoonlight = false
                         )
                         drawDriftingVolumetricCloud(
@@ -581,8 +584,8 @@ fun SkyBackdrop(
                             progress = (cloudPhase * 0.72f + 0.42f) % 1f,
                             yCenterFrac = 0.38f,
                             widthFrac = 0.82f,
-                            baseAlpha = 0.46f,
-                            lightSource = Offset(w * 0.65f, h * 0.10f),
+                            baseAlpha = 0.54f,
+                            lightSource = overcastLight,
                             isMoonlight = false
                         )
                         drawDriftingVolumetricCloud(
@@ -592,8 +595,8 @@ fun SkyBackdrop(
                             progress = (cloudPhase * 0.55f + 0.78f) % 1f,
                             yCenterFrac = 0.54f,
                             widthFrac = 0.90f,
-                            baseAlpha = 0.42f,
-                            lightSource = Offset(w * 0.65f, h * 0.10f),
+                            baseAlpha = 0.48f,
+                            lightSource = overcastLight,
                             isMoonlight = false
                         )
                     }

@@ -268,11 +268,14 @@ class WeatherDomainTest {
         assertEquals(11f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_FORECAST_FONT_SP, 0.001f)
         assertEquals(22f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MAX_FORECAST_FONT_SP, 0.001f)
         assertEquals(7f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MIN_WIDGET_DETAILS_FONT_SP, 0.001f)
-        assertEquals(10f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_FONT_SP, 0.001f)
+        assertEquals(11f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_FONT_SP, 0.001f)
         assertEquals(18f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MAX_WIDGET_DETAILS_FONT_SP, 0.001f)
         assertEquals(7f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MIN_WIDGET_DATA_FONT_SP, 0.001f)
         assertEquals(9f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_DATA_FONT_SP, 0.001f)
         assertEquals(17f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MAX_WIDGET_DATA_FONT_SP, 0.001f)
+        assertEquals(8f, com.crowinnovations.skypulseweather.widget.resolveWidgetSwipeArrowsPhysicalSp(9.0f), 0.001f)
+        assertEquals(6f, com.crowinnovations.skypulseweather.widget.resolveWidgetSwipeArrowsPhysicalSp(7.0f), 0.001f)
+        assertEquals(16f, com.crowinnovations.skypulseweather.widget.resolveWidgetSwipeArrowsPhysicalSp(17.0f), 0.001f)
         assertEquals(60f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_TEMP_FONT_SP, 0.001f)
         assertEquals(16f, com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_TIME_FONT_SP, 0.001f)
         assertEquals(0xFF6AFF25.toInt(), com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.DEFAULT_WIDGET_TEMP_COLOR_ARGB)
@@ -303,19 +306,47 @@ class WeatherDomainTest {
     @Test
     fun separatedFullScreenAndWidgetSettingsAndSliderBackingWorkIndependently() {
         val defaults = com.crowinnovations.skypulseweather.data.local.AppPreferences()
-        // Out-of-the-box widget defaults match S25 widget preset while Full Screen time stays off
+        // Out-of-the-box widget & full-screen defaults match verified preset with 0-100% slider positions
         assertTrue(defaults.widgetShowTimeDisplay)
         assertEquals(com.crowinnovations.skypulseweather.domain.DateDisplayPosition.LEFT_OF_TIME, defaults.widgetDateDisplayPosition)
         assertEquals(16f, defaults.widgetTimeFontSizeSp, 0.001f)
         assertEquals(DisplayFontStyle.SERIF, defaults.widgetTimeFontStyle)
         assertEquals(0xFF18FF18.toInt(), defaults.widgetTimeTextColorArgb)
+        assertEquals(80, defaults.widgetTimeTransparencyPct)
         assertEquals(60f, defaults.widgetTempFontSizeSp, 0.001f)
         assertEquals(DisplayFontStyle.DEFAULT, defaults.widgetTempFontStyle)
         assertEquals(0xFF6AFF25.toInt(), defaults.widgetTempTextColorArgb)
-        assertEquals(10f, defaults.widgetDetailsFontSizeSp, 0.001f)
+        assertEquals(11f, defaults.widgetDetailsFontSizeSp, 0.001f)
+        assertEquals(85, defaults.widgetDetailsTransparencyPct)
+        assertEquals(com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT, defaults.widgetDetailsBackingTone)
         assertEquals(9f, defaults.widgetDataFontSizeSp, 0.001f)
-        assertEquals(com.crowinnovations.skypulseweather.domain.BackingTone.DARKEN, defaults.widgetSliderBackingTone)
-        assertEquals(10, defaults.widgetSliderTransparencyDeltaPct)
+        assertEquals(com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT, defaults.widgetSliderBackingTone)
+        assertEquals(86, defaults.widgetSliderTransparencyPct)
+        assertEquals(45, defaults.forecastTransparencyPct)
+
+        // Seamless legacy DataStore migration matches exact verified defaults
+        assertEquals(
+            45,
+            com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.migrateLegacyForecastDeltaToPct(0)
+        )
+        assertEquals(
+            85,
+            com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.migrateLegacyWidgetDetailsDeltaToPct(
+                -10,
+                com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT
+            )
+        )
+        assertEquals(
+            86,
+            com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.migrateLegacyWidgetSliderDeltaToPct(
+                20,
+                com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT
+            )
+        )
+        assertEquals(
+            80,
+            com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.migrateLegacyWidgetTimeDeltaToPct(80)
+        )
 
         val updatedWidgetOnly = defaults.copy(
             widgetTempFontSizeSp = 66.5f,
@@ -325,7 +356,7 @@ class WeatherDomainTest {
             widgetTimeTextColorArgb = DisplayTextColor.GOLD.argb,
             widgetDataFontSizeSp = 11.5f,
             widgetSliderBackingTone = com.crowinnovations.skypulseweather.domain.BackingTone.LIGHTEN,
-            widgetSliderTransparencyDeltaPct = -30
+            widgetSliderTransparencyPct = 15
         )
         // Full-screen fields remain completely untouched when widget fields change
         assertEquals(46f, updatedWidgetOnly.fullScreenTempFontSizeSp, 0.001f)
@@ -334,44 +365,74 @@ class WeatherDomainTest {
         assertFalse(updatedWidgetOnly.fullScreenShowTimeDisplay)
         assertEquals(com.crowinnovations.skypulseweather.domain.DateDisplayPosition.OFF, updatedWidgetOnly.fullScreenDateDisplayPosition)
         assertEquals(11f, updatedWidgetOnly.forecastFontSizeSp, 0.001f)
+        assertEquals(45, updatedWidgetOnly.forecastTransparencyPct)
 
-        // Widget slider backing transparency & tone checks
+        // Full-screen Forecast Cards: 0% = 1.0f solid, 45% = exact palette default, 100% = 0.0f surface + 0.0f border
+        val darkDayPalette = com.crowinnovations.skypulseweather.ui.theme.skyPaletteFor(
+            WeatherCondition.PARTLY_CLOUDY_DAY,
+            isDarkTheme = true
+        )
+        val fsDefault = com.crowinnovations.skypulseweather.ui.components.resolveEffectiveForecastPalette(
+            darkDayPalette,
+            45,
+            com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT
+        )
+        val fsOpaqueZero = com.crowinnovations.skypulseweather.ui.components.resolveEffectiveForecastPalette(
+            darkDayPalette,
+            0,
+            com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT
+        )
+        val fsInvisibleHundred = com.crowinnovations.skypulseweather.ui.components.resolveEffectiveForecastPalette(
+            darkDayPalette,
+            100,
+            com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT
+        )
+        assertEquals(darkDayPalette.cardSurface.alpha, fsDefault.cardSurface.alpha, 0.0001f)
+        assertEquals(darkDayPalette.cardBorder.alpha, fsDefault.cardBorder.alpha, 0.0001f)
+        assertEquals(1.0f, fsOpaqueZero.cardSurface.alpha, 0.0001f)
+        assertEquals(0.0f, fsInvisibleHundred.cardSurface.alpha, 0.0001f)
+        assertEquals(0.0f, fsInvisibleHundred.cardBorder.alpha, 0.0001f)
+
+        // Widget 10-Day Slider backing: 0% = 1.0f solid, 86% = exact 0.14f default, 100% = 0.0f + 0.0f outline scale
         val defaultSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT,
-            0
+            86
         )
-        val darkenedOpaqueSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
+        val solidZeroSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.DARKEN,
-            -40
+            0
         )
         val fullyTransparentSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT,
-            60
+            100
         )
-        val lightenedOpaqueSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
+        val lightenedSolidSlider = com.crowinnovations.skypulseweather.widget.resolveWidgetSliderBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.LIGHTEN,
-            -40
+            0
         )
-        assertTrue(darkenedOpaqueSlider.alpha > defaultSlider.alpha)
-        assertEquals(0.0f, fullyTransparentSlider.alpha, 0.001f)
-        assertTrue(lightenedOpaqueSlider.red > 0.85f && lightenedOpaqueSlider.alpha > 0.70f)
+        assertEquals(0.14f, defaultSlider.alpha, 0.003f)
+        assertEquals(1.0f, solidZeroSlider.alpha, 0.0001f)
+        assertEquals(0.0f, fullyTransparentSlider.alpha, 0.0001f)
+        assertEquals(1.0f, com.crowinnovations.skypulseweather.widget.resolveWidgetSliderOutlineScale(86), 0.0001f)
+        assertEquals(0.0f, com.crowinnovations.skypulseweather.widget.resolveWidgetSliderOutlineScale(100), 0.0001f)
+        assertTrue(lightenedSolidSlider.red > 0.85f && lightenedSolidSlider.alpha == 1.0f)
 
-        // Widget details-below-temp backing checks (clear by default, opaque when darkened or transparency decreased)
-        val clearDetailsDefault = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
+        // Widget Details Below Temp backing: 0% = 1.0f solid, 85% = exact 0.145f default, 100% = 0.0f clear
+        val defaultDetails = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
+            com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT,
+            85
+        )
+        val solidZeroDetails = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT,
             0
         )
-        val smokedDetails = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
-            com.crowinnovations.skypulseweather.domain.BackingTone.DEFAULT,
-            -30
-        )
-        val darkenedDetails = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
+        val clearHundredDetails = com.crowinnovations.skypulseweather.widget.resolveWidgetDetailsBackingColor(
             com.crowinnovations.skypulseweather.domain.BackingTone.DARKEN,
-            -20
+            100
         )
-        assertEquals(0.0f, clearDetailsDefault.alpha, 0.001f)
-        assertTrue(smokedDetails.alpha > 0.40f)
-        assertTrue(darkenedDetails.alpha > 0.65f)
+        assertEquals(0.145f, defaultDetails.alpha, 0.003f)
+        assertEquals(1.0f, solidZeroDetails.alpha, 0.0001f)
+        assertEquals(0.0f, clearHundredDetails.alpha, 0.0001f)
     }
 
     @Test
@@ -442,7 +503,11 @@ class WeatherDomainTest {
         val timeline = com.crowinnovations.skypulseweather.domain.RadarProjection.buildTimelineFrames(1_795_838_000_000L)
         assertTrue(timeline.any { !it.isForecast && it.offsetMinutes < 0 })
         assertTrue(timeline.any { !it.isForecast && it.offsetMinutes == 0 && it.relativeLabel == "LIVE NOW" })
-        assertTrue(timeline.any { it.isForecast && it.forecastHourStep == 12 })
+        assertTrue(timeline.any { it.isForecast && it.forecastHourStep == 12 && it.iemHrrrLayer == "hrrr::REFD-F0720-0" })
+        assertTrue(timeline.any { it.isForecast && it.forecastHourStep == 24 && it.iemHrrrLayer == "hrrr::REFD-F1440-0" })
+        assertTrue(timeline.any { it.isForecast && it.forecastHourStep == 36 && it.relativeLabel == "+36h Fcst" && it.iemHrrrLayer == "hrrr::REFD-F2160-0" })
+        assertEquals(36, timeline.maxOf { it.forecastHourStep })
+        assertEquals(36, com.crowinnovations.skypulseweather.domain.RegionalPrecipMarker.MAX_FORECAST_HOURS)
     }
 
     @Test
@@ -859,7 +924,55 @@ class WeatherDomainTest {
         assertEquals(1, dcPhysicsOnly.weatherCode)
         assertEquals("Mostly sunny", dcPhysicsOnly.conditionLabel)
 
-        // 3. True opaque low-stratus overcast (low=100%, directRadiation=0.0) stays overcast
+        // 2b. Diffused high/mid cloud deck: direct_radiation=42 W/m² (<55), shortwave=384 W/m², low=0%, NWS="Mostly Cloudy" (/bkn)
+        //     Must resolve to Partly sunny (WMO 2), NEVER dark Overcast (WMO 3)!
+        val nwsMostlyCloudyBkn = com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+            startTime = "2026-11-29T11:00:00-05:00",
+            endTime = "2026-11-29T12:00:00-05:00",
+            isDaytime = true,
+            temperature = 54.0,
+            probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(0.0),
+            icon = "https://api.weather.gov/icons/land/day/bkn?size=small",
+            shortForecast = "Mostly Cloudy"
+        )
+        val diffusedSunBrokenClouds = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 100,
+            cloudCoverLow = 0,
+            directRadiationWm2 = 42.0,
+            shortwaveRadiationWm2 = 384.0,
+            nwsPeriod = nwsMostlyCloudyBkn
+        )
+        assertEquals(2, diffusedSunBrokenClouds.weatherCode)
+        assertEquals("Partly sunny", diffusedSunBrokenClouds.conditionLabel)
+        assertEquals(WeatherCondition.PARTLY_CLOUDY_DAY, WeatherCondition.fromWmo(diffusedSunBrokenClouds.weatherCode, true))
+
+        // 2c. Active rain ("Rain", pop=91%, prcp=0.20mm) resolves dynamically to Rain
+        val nwsActiveRain = com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+            startTime = "2026-11-29T11:00:00-06:00",
+            endTime = "2026-11-29T12:00:00-06:00",
+            isDaytime = true,
+            probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(91.0),
+            icon = "https://api.weather.gov/icons/land/day/rain,90?size=small",
+            shortForecast = "Rain"
+        )
+        val activeRainReconciled = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 53,
+            isDay = true,
+            precipitationMm = 0.20,
+            cloudCoverTotal = 100,
+            cloudCoverLow = 100,
+            directRadiationWm2 = 0.0,
+            shortwaveRadiationWm2 = 75.0,
+            nwsPeriod = nwsActiveRain
+        )
+        assertEquals(63, activeRainReconciled.weatherCode)
+        assertEquals("Rain", activeRainReconciled.conditionLabel)
+        assertEquals(WeatherCondition.RAIN, WeatherCondition.fromWmo(activeRainReconciled.weatherCode, true))
+
+        // 3. True opaque low-stratus overcast (low=100%, directRadiation=0.0, shortwave=45.0) stays overcast
         val opaqueOvercast = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
             openMeteoWmo = 3,
             isDay = true,
@@ -907,5 +1020,29 @@ class WeatherDomainTest {
                 "https://evil.example.com/gridpoints/LWX/96,93/forecast/hourly"
             )
         )
+    }
+
+    @Test
+    fun widgetTopTimeDateBarTransparencyOptionPreservesDefaultAndScalesCleanly() {
+        val defaults = com.crowinnovations.skypulseweather.data.local.AppPreferences()
+        // Out-of-the-box default matches the 80% preset
+        assertEquals(80, defaults.widgetTimeTransparencyPct)
+
+        val (defDayTop, defDayMid) = WidgetBitmapRenderer.resolveTopTimeBarAlphas(isSolarArcDay = true, transparencyPct = 80)
+        val (defNightTop, defNightMid) = WidgetBitmapRenderer.resolveTopTimeBarAlphas(isSolarArcDay = false, transparencyPct = 80)
+        assertEquals(33, defDayTop)
+        assertEquals(17, defDayMid)
+        assertEquals(37, defNightTop)
+        assertEquals(20, defNightMid)
+
+        // 100% transparency eliminates top shading completely (0, 0)
+        val (clearDayTop, clearDayMid) = WidgetBitmapRenderer.resolveTopTimeBarAlphas(isSolarArcDay = true, transparencyPct = 100)
+        assertEquals(0, clearDayTop)
+        assertEquals(0, clearDayMid)
+
+        // 0% transparency renders full opaque top shading (255, 245)
+        val (solidDayTop, solidDayMid) = WidgetBitmapRenderer.resolveTopTimeBarAlphas(isSolarArcDay = true, transparencyPct = 0)
+        assertEquals(255, solidDayTop)
+        assertEquals(245, solidDayMid)
     }
 }

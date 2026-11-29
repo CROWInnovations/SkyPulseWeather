@@ -279,7 +279,7 @@ object WeatherWidgetPublisher {
         val detailsLayoutDelta = safeDetailsFontSp - WIDGET_DETAILS_LAYOUT_REF_SP
         val sliderBackingColor = resolveWidgetSliderBackingColor(
             tone = prefs.widgetSliderBackingTone,
-            transparencyDeltaPct = prefs.widgetSliderTransparencyDeltaPct
+            transparencyPct = prefs.widgetSliderTransparencyPct
         )
         val isLightOpaqueSlider = prefs.widgetSliderBackingTone == BackingTone.LIGHTEN &&
             sliderBackingColor.alpha >= 0.45f
@@ -290,12 +290,14 @@ object WeatherWidgetPublisher {
             prefs.widgetDateDisplayPosition == DateDisplayPosition.RIGHT_OF_TIME
         val hasBelowDate = prefs.widgetDateDisplayPosition == DateDisplayPosition.BELOW_TIME
         val is24h = android.text.format.DateFormat.is24HourFormat(context)
-        val stripExtraBoostDp = (sliderLayoutDelta * 2.6f * safeFontScale) / hostResizeRatio
-        val stripHeightFloat = if (isTall) {
-            ((68f / hostResizeRatio).safeClamp(68f, 78f) + stripExtraBoostDp).safeClamp(50f, (hDp * 0.34f).coerceAtLeast(78f))
-        } else {
-            ((56f / hostResizeRatio).safeClamp(56f, 64f) + stripExtraBoostDp).safeClamp(42f, (hDp * 0.40f).coerceAtLeast(64f))
-        }
+        val (stripHeightFloat, _) = computeTightSwipeStripHeightAndBottomSlackDp(
+            context = context,
+            selectedSliderSp = safeSliderFontSp,
+            isTall = isTall,
+            hostResizeRatio = hostResizeRatio,
+            fontScale = safeFontScale,
+            maxWidgetHeightDp = hDp
+        )
 
         val maxHeightClockSp = when {
             wDp < 106f || hDp < 106f -> if (hasBelowDate) 11f else 15f
@@ -310,7 +312,9 @@ object WeatherWidgetPublisher {
                 rawMax.safeClamp(10f, (44f / hostResizeRatio).coerceAtLeast(10f))
             }
             else -> {
-                val tenDayOverhead = stripHeightFloat + (if (isTall && model.days.size > 5) 28f else 10f)
+                val extraHeaderFooterDp = sliderLayoutDelta.coerceAtLeast(0f) * 2.0f
+                val tenDayOverhead = stripHeightFloat +
+                    (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
                 val alertOverhead = if (isTall && model.alertSummary != null) 28f else 0f
                 val minTelemetryAndHeroH = ((if (isCompactHeight) 98f else 130f) + detailsLayoutDelta * 5.5f).coerceAtLeast(80f)
                 val budget = (hDp - topPadFloat * 2f - tenDayOverhead - alertOverhead - minTelemetryAndHeroH)
@@ -366,10 +370,12 @@ object WeatherWidgetPublisher {
         }
 
         // Use the full open right-hand celestial space down to right above the 10-day header (+ Moon Phase label)
+        val extraHeaderFooterStageDp = sliderLayoutDelta.coerceAtLeast(0f) * 1.8f
         val maxMoonBottomFraction = if (isLargeForecastMode) {
-            val tenDayH = stripHeightFloat + (if (isTall && model.days.size > 5) 28f else 10f)
+            val tenDayH = stripHeightFloat +
+                (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterStageDp else 10f)
             val alertH = if (isTall && model.alertSummary != null) 29f else 0f
-            val moonPhaseLabelH = if (!model.isDay) (18f + detailsLayoutDelta * 1.4f).coerceAtLeast(12f) else 0f
+            val moonPhaseLabelH = if (!model.isDay) (16f + detailsLayoutDelta * 1.2f).coerceAtLeast(11f) else 0f
             val maxBottomDp = (hDp - topPadFloat - tenDayH - alertH - moonPhaseLabelH - 6f)
                 .coerceAtLeast(hDp * (topReservedFraction + 0.18f))
             (maxBottomDp / hDp.coerceAtLeast(80f)).safeClamp(topReservedFraction + 0.18f, 0.74f)
@@ -378,7 +384,8 @@ object WeatherWidgetPublisher {
         }
 
         val horizonFraction = if (isLargeForecastMode) {
-            val tenDayActualH = stripHeightFloat + (if (isTall && model.days.size > 5) 20f else 8f)
+            val tenDayActualH = stripHeightFloat +
+                (if (model.days.size > 5) (if (isTall) 28f else 23f) + extraHeaderFooterStageDp else 8f)
             ((hDp - 4f - tenDayActualH) / hDp.coerceAtLeast(80f))
                 .safeClamp(topReservedFraction + 0.25f, 0.80f)
         } else {
@@ -401,6 +408,7 @@ object WeatherWidgetPublisher {
             widthPx = targetW,
             heightPx = targetH,
             topReservedFraction = topReservedFraction,
+            topBarTransparencyPct = prefs.widgetTimeTransparencyPct,
             maxMoonBottomFraction = maxMoonBottomFraction,
             horizonFraction = horizonFraction,
             suppressStaticRainStreaks = isLargerThan2x2
@@ -428,6 +436,7 @@ object WeatherWidgetPublisher {
                 widthPx = targetW,
                 heightPx = targetH,
                 topReservedFraction = topReservedFraction,
+                topBarTransparencyPct = prefs.widgetTimeTransparencyPct,
                 horizonFraction = horizonFraction
             )
             val fallingRainCurtain = WidgetBitmapRenderer.renderSeamlessFallingRainCurtain(
@@ -699,6 +708,40 @@ internal fun resolveWidgetSliderPhysicalSp(
     return Triple(dateSp, hiLoSp, rainSp)
 }
 
+internal fun resolveWidgetSwipeArrowsPhysicalSp(
+    selectedSliderSp: Float
+): Float {
+    val safeSp = selectedSliderSp.safeClamp(
+        UserPreferencesRepository.MIN_WIDGET_DATA_FONT_SP,
+        UserPreferencesRepository.MAX_WIDGET_DATA_FONT_SP
+    )
+    // 8.0sp at the 9.0sp slider default, scaling 1:1 with 10-Day Slider Font Size
+    return (safeSp - 1.0f).safeClamp(6.0f, 16.0f)
+}
+
+internal fun computeTightSwipeStripHeightAndBottomSlackDp(
+    context: Context,
+    selectedSliderSp: Float,
+    isTall: Boolean,
+    hostResizeRatio: Float,
+    fontScale: Float,
+    maxWidgetHeightDp: Float
+): Pair<Float, Float> {
+    val safeRatio = hostResizeRatio.safeClamp(0.65f, 1.25f)
+    val (datePhysSp, hiLoPhysSp, _) = resolveWidgetSliderPhysicalSp(selectedSliderSp, isTall)
+    val virtualDateSp = (datePhysSp / safeRatio).safeClamp(5.8f, 24.0f)
+    val virtualHiLoSp = (hiLoPhysSp / safeRatio).safeClamp(6.0f, 24.5f)
+    val (dateLineDp, _) = WidgetBitmapRenderer.measureNoPadBoldLineMetricsDp(context, virtualDateSp, fontScale)
+    val (hiLoLineDp, hiLoDescentDp) = WidgetBitmapRenderer.measureNoPadBoldLineMetricsDp(context, virtualHiLoSp, fontScale)
+    val iconDp = if (isTall) 20f else 17f
+    val exactItemsDp = dateLineDp + iconDp + 2f + hiLoLineDp
+    val maxCapDp = (maxWidgetHeightDp * if (isTall) 0.34f else 0.40f).coerceAtLeast(64f)
+    val stripHeightDp = (exactItemsDp + 2.0f).safeClamp(36f, maxCapDp)
+    val centeredBottomPadDp = ((stripHeightDp - exactItemsDp).coerceAtLeast(0f)) * 0.5f
+    val bottomSlackFromDigitInkDp = hiLoDescentDp + centeredBottomPadDp
+    return stripHeightDp to bottomSlackFromDigitInkDp
+}
+
 internal fun computeTargetAndFloorVirtualSp(
     desiredPhysicalSp: Float,
     minReadablePhysicalSp: Float,
@@ -750,53 +793,117 @@ private fun autoFitWidgetLineSp(
     return scaled.safeClamp(shrinkFloorVirtual, targetVirtual)
 }
 
+private fun autoFitBalancedTenDayHeaderSp(
+    context: Context,
+    leftText: String,
+    centerText: String,
+    rightPillText: String,
+    innerHeaderWidthDp: Float,
+    desiredPhysicalSp: Float,
+    minReadablePhysicalSp: Float = 5.8f,
+    hostResizeRatio: Float,
+    fontScale: Float
+): Float {
+    val (targetVirtual, shrinkFloorVirtual) = computeTargetAndFloorVirtualSp(
+        desiredPhysicalSp = desiredPhysicalSp,
+        minReadablePhysicalSp = minReadablePhysicalSp,
+        hostResizeRatio = hostResizeRatio
+    )
+    val safeAvailW = innerHeaderWidthDp.coerceAtLeast(110f)
+    val leftW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+        context = context,
+        text = leftText,
+        virtualFontSizeSp = targetVirtual,
+        fontScale = fontScale
+    )
+    val centerW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+        context = context,
+        text = centerText,
+        virtualFontSizeSp = targetVirtual,
+        fontScale = fontScale
+    )
+    val rightTextW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+        context = context,
+        text = rightPillText,
+        virtualFontSizeSp = targetVirtual,
+        fontScale = fontScale
+    )
+    val leftDenom = (2f * leftW + centerW).coerceAtLeast(1f)
+    val rightDenom = (2f * rightTextW + centerW).coerceAtLeast(1f)
+    val scaleLeft = (safeAvailW - 10f).coerceAtLeast(48f) / leftDenom
+    val scaleRight = (safeAvailW - 38f).coerceAtLeast(42f) / rightDenom
+    val scale = minOf(1f, scaleLeft, scaleRight)
+    if (scale >= 0.999f) return targetVirtual
+    return (targetVirtual * scale).safeClamp(shrinkFloorVirtual, targetVirtual)
+}
+
 internal fun resolveWidgetDetailsBackingColor(
     tone: BackingTone,
-    transparencyDeltaPct: Int
+    transparencyPct: Int
 ): Color {
-    val safeDelta = transparencyDeltaPct.safeClamp(
-        UserPreferencesRepository.MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT,
-        UserPreferencesRepository.MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT
+    val defPct = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
+    val safePct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
     )
-    return when (tone) {
-        BackingTone.DEFAULT -> {
-            // Subtle 0% clear sky at Default (delta == 0) unless decreased (-10%..-60%) to add smoked glass backing!
-            val alpha = if (safeDelta >= 0) 0.0f else (-safeDelta / 100f * 1.45f).safeClamp(0.0f, 0.90f)
-            Color(0xFF0B172A).copy(alpha = alpha)
+    val (baseRgb, defAlpha) = when (tone) {
+        BackingTone.DEFAULT -> Color(0xFF0B172A) to 0.145f
+        BackingTone.DARKEN -> Color(0xFF030712) to 0.30f
+        BackingTone.LIGHTEN -> Color(0xFFEFF6FF) to 0.22f
+    }
+    val alpha = when {
+        safePct == defPct -> defAlpha
+        safePct < defPct -> {
+            val t = (safePct.toFloat() / defPct.coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+            (1.0f + (defAlpha - 1.0f) * t).safeClamp(0f, 1f)
         }
-        BackingTone.DARKEN -> {
-            val alpha = (0.50f - (safeDelta / 100f)).safeClamp(0.0f, 0.95f)
-            Color(0xFF030712).copy(alpha = alpha)
+        else -> {
+            val t = ((safePct - defPct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+            (defAlpha * (1.0f - t)).safeClamp(0f, 1f)
         }
-        BackingTone.LIGHTEN -> {
-            val alpha = (0.34f - (safeDelta / 100f)).safeClamp(0.0f, 0.90f)
-            Color(0xFFEFF6FF).copy(alpha = alpha)
-        }
+    }
+    return baseRgb.copy(alpha = alpha)
+}
+
+internal fun resolveWidgetSliderOutlineScale(transparencyPct: Int): Float {
+    val defPct = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+    val safePct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    return if (safePct <= defPct) {
+        1f
+    } else {
+        ((100 - safePct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
     }
 }
 
 internal fun resolveWidgetSliderBackingColor(
     tone: BackingTone,
-    transparencyDeltaPct: Int
+    transparencyPct: Int
 ): Color {
-    val safeDelta = transparencyDeltaPct.safeClamp(
-        UserPreferencesRepository.MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT,
-        UserPreferencesRepository.MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT
+    val defPct = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+    val safePct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
     )
-    return when (tone) {
-        BackingTone.DEFAULT -> {
-            val alpha = (0.34f - (safeDelta / 100f)).safeClamp(0.0f, 0.94f)
-            Color(0xFF0B172A).copy(alpha = alpha)
+    val (baseRgb, defAlpha) = when (tone) {
+        BackingTone.DEFAULT -> Color(0xFF0B172A) to 0.14f
+        BackingTone.DARKEN -> Color(0xFF030712) to 0.36f
+        BackingTone.LIGHTEN -> Color(0xFFEFF6FF) to 0.14f
+    }
+    val alpha = when {
+        safePct == defPct -> defAlpha
+        safePct < defPct -> {
+            val t = (safePct.toFloat() / defPct.coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+            (1.0f + (defAlpha - 1.0f) * t).safeClamp(0f, 1f)
         }
-        BackingTone.DARKEN -> {
-            val alpha = (0.56f - (safeDelta / 100f)).safeClamp(0.06f, 0.96f)
-            Color(0xFF030712).copy(alpha = alpha)
-        }
-        BackingTone.LIGHTEN -> {
-            val alpha = (0.34f - (safeDelta / 100f)).safeClamp(0.04f, 0.92f)
-            Color(0xFFEFF6FF).copy(alpha = alpha)
+        else -> {
+            val t = ((safePct - defPct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+            (defAlpha * (1.0f - t)).safeClamp(0f, 1f)
         }
     }
+    return baseRgb.copy(alpha = alpha)
 }
 
 @RequiresApi(Build.VERSION_CODES.S)
@@ -879,11 +986,12 @@ private fun attachSwipeableTenDayAdapterToRoot(
     )
 
     // Guarantee vertical height safety across all OS fontScale settings without inflating smaller sp choices
-    val availTextVerticalDp = (stripHeightDp - rawIconDp - 4f).coerceAtLeast(22f)
-    val maxCombinedSp = (availTextVerticalDp / (fontScale * 1.18f)).coerceAtLeast(14f)
-    val combinedSp = baseDateSp + baseHiLoSp
-    if (combinedSp > maxCombinedSp) {
-        val vScale = (maxCombinedSp / combinedSp).safeClamp(0.55f, 1f)
+    val availTextVerticalDp = (stripHeightDp - rawIconDp - 2.5f).coerceAtLeast(18f)
+    val (estDateH, _) = WidgetBitmapRenderer.measureNoPadBoldLineMetricsDp(context, baseDateSp, fontScale)
+    val (estHiLoH, _) = WidgetBitmapRenderer.measureNoPadBoldLineMetricsDp(context, baseHiLoSp, fontScale)
+    val combinedMeasuredH = estDateH + estHiLoH
+    if (combinedMeasuredH > availTextVerticalDp) {
+        val vScale = (availTextVerticalDp / combinedMeasuredH.coerceAtLeast(1f)).safeClamp(0.55f, 1f)
         baseDateSp = (baseDateSp * vScale).coerceAtLeast(minOf(baseDateSp, 5.8f))
         baseHiLoSp = (baseHiLoSp * vScale).coerceAtLeast(minOf(baseHiLoSp, 6.0f))
     }
@@ -1157,7 +1265,7 @@ private fun WidgetCardSurface(
 
     val detailsBackingColor = resolveWidgetDetailsBackingColor(
         tone = prefs.widgetDetailsBackingTone,
-        transparencyDeltaPct = prefs.widgetDetailsTransparencyDeltaPct
+        transparencyPct = prefs.widgetDetailsTransparencyPct
     )
     val hasDetailsBacking = detailsBackingColor.alpha > 0.005f
     val isLightOpaqueDetails = prefs.widgetDetailsBackingTone == BackingTone.LIGHTEN &&
@@ -1174,8 +1282,9 @@ private fun WidgetCardSurface(
 
     val sliderBackingColor = resolveWidgetSliderBackingColor(
         tone = prefs.widgetSliderBackingTone,
-        transparencyDeltaPct = prefs.widgetSliderTransparencyDeltaPct
+        transparencyPct = prefs.widgetSliderTransparencyPct
     )
+    val sliderOutlineScale = resolveWidgetSliderOutlineScale(prefs.widgetSliderTransparencyPct)
     val isLightOpaqueSlider = prefs.widgetSliderBackingTone == BackingTone.LIGHTEN &&
         sliderBackingColor.alpha >= 0.45f
     val sliderPrimaryColor = ColorProvider(
@@ -1187,9 +1296,17 @@ private fun WidgetCardSurface(
     val sliderRainTint = ColorProvider(
         if (isLightOpaqueSlider) Color(0xFF0369A1) else Color(0xFF7DD3FC)
     )
+    val sliderDividerAlpha = ((if (isLightOpaqueSlider) 0x38 / 255f else 0x42 / 255f) * sliderOutlineScale)
+        .safeClamp(0f, 1f)
     val sliderDividerColor = ColorProvider(
-        if (isLightOpaqueSlider) Color(0x380F172A) else Color(0x42FFFFFF)
+        if (isLightOpaqueSlider) {
+            Color(0xFF0F172A).copy(alpha = sliderDividerAlpha)
+        } else {
+            Color(0xFFFFFFFF).copy(alpha = sliderDividerAlpha)
+        }
     )
+    val sliderPillAlpha = ((0x52 / 255f) * sliderOutlineScale).safeClamp(0f, 1f)
+    val sliderPillBgColor = ColorProvider(Color(0xFF0F172A).copy(alpha = sliderPillAlpha))
 
     val rootBoxModifier = if (swipeStripShellRemoteViews != null) {
         GlanceModifier
@@ -1633,16 +1750,18 @@ private fun WidgetCardSurface(
                     .safeClamp(11.0f, maxCitySpCap)
                 val locNameSp = locNameSpFloat.sp
 
-                val stripExtraBoostDp = (sliderLayoutDelta * 2.6f * fontScale) / safeHostRatio
-                val stripHeightFloat = if (isTall) {
-                    ((68f / hostResizeRatio).safeClamp(68f, 78f) + stripExtraBoostDp)
-                        .safeClamp(50f, (heightDp * 0.34f).coerceAtLeast(78f))
-                } else {
-                    ((56f / hostResizeRatio).safeClamp(56f, 64f) + stripExtraBoostDp)
-                        .safeClamp(42f, (heightDp * 0.40f).coerceAtLeast(64f))
-                }
+                val (stripHeightFloat, bottomSlackInsideListDp) = computeTightSwipeStripHeightAndBottomSlackDp(
+                    context = context,
+                    selectedSliderSp = safeSliderFontSp,
+                    isTall = isTall,
+                    hostResizeRatio = hostResizeRatio,
+                    fontScale = fontScale,
+                    maxWidgetHeightDp = heightDp
+                )
+                val extraHeaderFooterDp = sliderLayoutDelta.coerceAtLeast(0f) * 2.0f
                 val stripSectionOverhead = if (showTenDayStrip) {
-                    stripHeightFloat + (if (isTall && model.days.size > 5) 28f else 10f)
+                    stripHeightFloat +
+                        (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
                 } else {
                     0f
                 }
@@ -1653,13 +1772,7 @@ private fun WidgetCardSurface(
                 }
                 val showWindLine = model.windAndUvLine.isNotEmpty() && (isTall || effectiveH >= 152f)
                 val stripWidthFloat = (widthDp - 20f).coerceAtLeast(150f)
-                val hasMoonPhaseCol = hasNightMoonStage
-                val hasRightSolarCol = hasNightMoonStage || model.solarEventLine.isNotEmpty()
-                val telemetryWidthFloat = if (hasRightSolarCol) {
-                    availLeftWidthDp
-                } else {
-                    stripWidthFloat
-                }
+                val telemetryWidthFloat = availLeftWidthDp
 
                 // Direct WYSIWYG 3-line Details Below Temp sizing matching selected sp in Settings
                 val hlPrimaryLineText = if (model.locationId == -1L || model.days.isEmpty()) {
@@ -1758,7 +1871,7 @@ private fun WidgetCardSurface(
                     tempOpticalLeadDp
                 }
 
-                // Moon Phase + Sunrise/Sunset centered directly in the right-hand celestial space
+                // Moon Phase centered directly in the right-hand celestial space (Sunrise/Sunset lives in 10-Day header)
                 val moonPhaseSpFloat = autoFitWidgetLineSp(
                     context = context,
                     text = model.moonPhase.phaseName,
@@ -1768,33 +1881,17 @@ private fun WidgetCardSurface(
                     hostResizeRatio = hostResizeRatio,
                     fontScale = fontScale
                 )
-                // Half size (0.5sp) smaller than moon phase font, in the exact Wind Speed grey (#E2E8F0)
-                val solarEventPhysicalSp = (moonPhasePhysicalSp - 0.5f).coerceAtLeast(5.7f)
-                val rawSolarEventSpFloat = autoFitWidgetLineSp(
-                    context = context,
-                    text = model.solarEventLine,
-                    availWidthDp = (rightSpaceFloat - 4f).coerceAtLeast(72f),
-                    desiredPhysicalSp = solarEventPhysicalSp,
-                    minReadablePhysicalSp = 5.6f,
-                    hostResizeRatio = hostResizeRatio,
-                    fontScale = fontScale
-                )
-                val maxAllowedSolarVirtualSp = (moonPhaseSpFloat - (0.5f / safeHostRatio)).coerceAtLeast(5.6f / safeHostRatio)
-                val solarEventSpFloat = minOf(rawSolarEventSpFloat, maxAllowedSolarVirtualSp)
 
                 val actualStripOverhead = if (showTenDayStrip) {
-                    stripHeightFloat + (if (isTall && model.days.size > 5) 20f else 8f)
+                    stripHeightFloat +
+                        (if (model.days.size > 5) (if (isTall) 28f else 23f) + extraHeaderFooterDp else 8f)
                 } else {
                     0f
                 }
                 val actualStageAvailDp = (heightDp - topPadFloat - 4f - clockOverhead -
                     actualStripOverhead - alertOverhead)
                     .coerceAtLeast(64f)
-                val estNightLabelsHeightDp = if (model.solarEventLine.isNotEmpty()) {
-                    (moonPhaseSpFloat + solarEventSpFloat) * fontScale * 1.20f + 3.5f
-                } else {
-                    moonPhaseSpFloat * fontScale * 1.24f + 2f
-                }
+                val estNightLabelsHeightDp = moonPhaseSpFloat * fontScale * 1.24f + 2f
                 val rawMoonBottomDp = WidgetBitmapRenderer.computeMoonBottomDp(
                     widthDp = widthDp,
                     heightDp = heightDp,
@@ -1814,34 +1911,7 @@ private fun WidgetCardSurface(
                             TypedValue.COMPLEX_UNIT_SP,
                             moonPhaseSpFloat
                         )
-                        if (model.solarEventLine.isNotEmpty()) {
-                            setViewVisibility(R.id.widget_celestial_hilo_label, View.VISIBLE)
-                            setTextViewText(R.id.widget_celestial_hilo_label, model.solarEventLine)
-                            setTextViewTextSize(
-                                R.id.widget_celestial_hilo_label,
-                                TypedValue.COMPLEX_UNIT_SP,
-                                solarEventSpFloat
-                            )
-                            setTextColor(R.id.widget_celestial_hilo_label, 0xFFE2E8F0.toInt())
-                        } else {
-                            setViewVisibility(R.id.widget_celestial_hilo_label, View.GONE)
-                        }
-                    }
-                } else {
-                    null
-                }
-
-                val daySolarRemoteViews = if (!hasNightMoonStage && model.solarEventLine.isNotEmpty()) {
-                    RemoteViews(context.packageName, R.layout.widget_celestial_labels).apply {
-                        setViewVisibility(R.id.widget_moon_phase_label, View.GONE)
-                        setViewVisibility(R.id.widget_celestial_hilo_label, View.VISIBLE)
-                        setTextViewText(R.id.widget_celestial_hilo_label, model.solarEventLine)
-                        setTextViewTextSize(
-                            R.id.widget_celestial_hilo_label,
-                            TypedValue.COMPLEX_UNIT_SP,
-                            solarEventSpFloat
-                        )
-                        setTextColor(R.id.widget_celestial_hilo_label, 0xFFE2E8F0.toInt())
+                        setViewVisibility(R.id.widget_celestial_hilo_label, View.GONE)
                     }
                 } else {
                     null
@@ -1896,20 +1966,39 @@ private fun WidgetCardSurface(
                     hostResizeRatio = hostResizeRatio,
                     fontScale = fontScale
                 ).sp
-                val tenDayHeaderSp = autoFitWidgetLineSp(
+                val headerCenterTitle = "10-Day Forecast"
+                val headerRightPillLabel = if (canScrollRight) "Next 5 ›" else "‹ First 5"
+                val tenDayHeaderSp = autoFitBalancedTenDayHeaderSp(
                     context = context,
-                    text = "10-DAY FORECAST · SWIPE ⇄   Next 5 ›",
-                    availWidthDp = (stripWidthFloat - 16f).coerceAtLeast(120f),
-                    desiredPhysicalSp = (safeSliderFontSp + 0.1f).safeClamp(7.0f, 13.5f),
-                    minReadablePhysicalSp = 6.8f,
+                    leftText = model.solarEventLine,
+                    centerText = headerCenterTitle,
+                    rightPillText = headerRightPillLabel,
+                    innerHeaderWidthDp = (stripWidthFloat - 16f).coerceAtLeast(120f),
+                    desiredPhysicalSp = (safeSliderFontSp + 0.1f).safeClamp(7.0f, 14.5f),
+                    minReadablePhysicalSp = 5.8f,
                     hostResizeRatio = hostResizeRatio,
                     fontScale = fontScale
                 ).sp
+                val desiredSwipeArrowsPhysicalSp = resolveWidgetSwipeArrowsPhysicalSp(safeSliderFontSp)
+                val sliderSecondaryArgb = if (isLightOpaqueSlider) 0xFF1E293B.toInt() else 0xFFDCE7F5.toInt()
+                val swipeArrowsBmp = WidgetBitmapRenderer.renderSwipeArrowsBitmap(
+                    context = context,
+                    requestedRealSp = desiredSwipeArrowsPhysicalSp,
+                    hostResizeRatio = hostResizeRatio,
+                    fontScale = fontScale,
+                    textColorArgb = sliderSecondaryArgb
+                )
+                val widgetOuterBottomPadDp = 2.5f
+                val sliderBottomPadDp = 2.0f
+                // Equalize visible gap from 10-day forecast Hi/Lo digits -> "⇄" with gap from "⇄" -> widget bottom
+                val targetGapBelowArrowsDp = 0.6f + sliderBottomPadDp + widgetOuterBottomPadDp
+                val naturalGapAboveArrowsDp = bottomSlackInsideListDp + 0.6f
+                val topArrowEqualizerSpacerDp = (targetGapBelowArrowsDp - naturalGapAboveArrowsDp).safeClamp(0f, 8f)
 
                 Column(
                     modifier = GlanceModifier
                         .fillMaxSize()
-                        .padding(top = topPadFloat.dp, bottom = 4.dp)
+                        .padding(top = topPadFloat.dp, bottom = widgetOuterBottomPadDp.dp)
                 ) {
                     // Upper clickable weather stage (tapping opens full-screen app; bottom 10-day slider stays pure swipe)
                     Column(
@@ -2122,115 +2211,47 @@ private fun WidgetCardSurface(
                             }
                         }
 
-                        if (daySolarRemoteViews != null) {
-                            val dayLeftDetailsModifier = if (hasDetailsBacking) {
-                                GlanceModifier
-                                    .width(availLeftWidthDp.dp)
-                                    .cornerRadius(12.dp)
-                                    .background(ColorProvider(detailsBackingColor))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            } else {
-                                GlanceModifier.width(availLeftWidthDp.dp)
-                            }
-                            Row(
-                                modifier = GlanceModifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                Column(
-                                    modifier = dayLeftDetailsModifier,
-                                    horizontalAlignment = Alignment.Start
-                                ) {
-                                    Text(
-                                        text = hlPrimaryLineText,
-                                        maxLines = 1,
-                                        style = TextStyle(
-                                            color = detailsPrimaryColor,
-                                            fontSize = hlPrimarySpFloat.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    )
-                                    Text(
-                                        text = condHumidityLineText,
-                                        maxLines = 1,
-                                        style = TextStyle(
-                                            color = detailsHumidityColor,
-                                            fontSize = condHumiditySpFloat.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    )
-                                    if (showWindLine) {
-                                        Text(
-                                            text = model.windAndUvLine,
-                                            maxLines = 1,
-                                            style = TextStyle(
-                                                color = detailsWindUvColor,
-                                                fontSize = windUvSpFloat.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = GlanceModifier.width(2.dp))
-                                Column(
-                                    modifier = GlanceModifier
-                                        .width(rightCelestialColDp)
-                                        .padding(bottom = 1.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    AndroidRemoteViews(
-                                        remoteViews = daySolarRemoteViews,
-                                        modifier = GlanceModifier
-                                            .fillMaxWidth()
-                                            .wrapContentHeight()
-                                    )
-                                }
-                            }
+                        val dayLeftDetailsModifier = if (hasDetailsBacking) {
+                            GlanceModifier
+                                .width(availLeftWidthDp.dp)
+                                .cornerRadius(12.dp)
+                                .background(ColorProvider(detailsBackingColor))
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
                         } else {
-                            val dayDetailsModifier = if (hasDetailsBacking) {
-                                GlanceModifier
-                                    .fillMaxWidth()
-                                    .cornerRadius(12.dp)
-                                    .background(ColorProvider(detailsBackingColor))
-                                    .padding(horizontal = 7.dp, vertical = 3.dp)
-                            } else {
-                                GlanceModifier.fillMaxWidth()
-                            }
-                            Column(
-                                modifier = dayDetailsModifier,
-                                horizontalAlignment = Alignment.Start
-                            ) {
+                            GlanceModifier.width(availLeftWidthDp.dp)
+                        }
+                        Column(
+                            modifier = dayLeftDetailsModifier,
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(
+                                text = hlPrimaryLineText,
+                                maxLines = 1,
+                                style = TextStyle(
+                                    color = detailsPrimaryColor,
+                                    fontSize = hlPrimarySpFloat.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Text(
+                                text = condHumidityLineText,
+                                maxLines = 1,
+                                style = TextStyle(
+                                    color = detailsHumidityColor,
+                                    fontSize = condHumiditySpFloat.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            if (showWindLine) {
                                 Text(
-                                    text = hlPrimaryLineText,
+                                    text = model.windAndUvLine,
                                     maxLines = 1,
-                                    modifier = GlanceModifier.fillMaxWidth(),
                                     style = TextStyle(
-                                        color = detailsPrimaryColor,
-                                        fontSize = hlPrimarySpFloat.sp,
+                                        color = detailsWindUvColor,
+                                        fontSize = windUvSpFloat.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 )
-                                Text(
-                                    text = condHumidityLineText,
-                                    maxLines = 1,
-                                    modifier = GlanceModifier.fillMaxWidth(),
-                                    style = TextStyle(
-                                        color = detailsHumidityColor,
-                                        fontSize = condHumiditySpFloat.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                )
-                                if (showWindLine) {
-                                    Text(
-                                        text = model.windAndUvLine,
-                                        maxLines = 1,
-                                        modifier = GlanceModifier.fillMaxWidth(),
-                                        style = TextStyle(
-                                            color = detailsWindUvColor,
-                                            fontSize = windUvSpFloat.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    )
-                                }
                             }
                         }
                     }
@@ -2264,11 +2285,11 @@ private fun WidgetCardSurface(
                                 .fillMaxWidth()
                                 .cornerRadius(16.dp)
                                 .background(ColorProvider(sliderBackingColor))
-                                .padding(top = 3.dp, bottom = 2.dp)
+                                .padding(top = 3.dp, bottom = sliderBottomPadDp.dp)
                         } else {
                             GlanceModifier
                                 .fillMaxWidth()
-                                .padding(top = 1.dp)
+                                .padding(top = 3.dp, bottom = sliderBottomPadDp.dp)
                         }
                         Box(
                             modifier = GlanceModifier
@@ -2276,58 +2297,93 @@ private fun WidgetCardSurface(
                                 .padding(horizontal = 4.dp)
                         ) {
                             Column(modifier = sliderBackingModifier) {
-                                if (isTall && model.days.size > 5) {
+                                if (model.days.size > 5) {
                                     val toggleScrollAction = actionSendBroadcast(
                                         createScrollForecastBroadcastIntent(
                                             context,
                                             if (canScrollRight) nextRightOffset else nextLeftOffset
                                         )
                                     )
-                                    Row(
+                                    Box(
                                         modifier = GlanceModifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Text(
-                                            text = if (useNativeSwipeStrip) {
-                                                "10-DAY FORECAST · SWIPE ⇄"
+                                        if (model.solarEventLine.isNotEmpty()) {
+                                            Box(
+                                                modifier = GlanceModifier.fillMaxWidth(),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                    text = model.solarEventLine,
+                                                    maxLines = 1,
+                                                    style = TextStyle(
+                                                        color = sliderSecondaryColor,
+                                                        fontSize = tenDayHeaderSp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        textAlign = TextAlign.Start
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            modifier = GlanceModifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = headerCenterTitle,
+                                                maxLines = 1,
+                                                style = TextStyle(
+                                                    color = sliderSecondaryColor,
+                                                    fontSize = tenDayHeaderSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            )
+                                        }
+                                        Box(
+                                            modifier = GlanceModifier.fillMaxWidth(),
+                                            contentAlignment = Alignment.CenterEnd
+                                        ) {
+                                            val rightPillModifier = if (sliderPillAlpha > 0.005f) {
+                                                GlanceModifier
+                                                    .cornerRadius(8.dp)
+                                                    .background(sliderPillBgColor)
+                                                    .clickable(toggleScrollAction)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
                                             } else {
-                                                "10-DAY FORECAST · DAYS ${safeOffset + 1}–${safeOffset + visibleDays.size}"
-                                            },
-                                            maxLines = 1,
-                                            modifier = GlanceModifier.defaultWeight(),
-                                            style = TextStyle(
-                                                color = sliderSecondaryColor,
-                                                fontSize = tenDayHeaderSp,
-                                                fontWeight = FontWeight.Bold
+                                                GlanceModifier
+                                                    .clickable(toggleScrollAction)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            }
+                                            Text(
+                                                text = headerRightPillLabel,
+                                                maxLines = 1,
+                                                modifier = rightPillModifier,
+                                                style = TextStyle(
+                                                    color = sliderRainTint,
+                                                    fontSize = tenDayHeaderSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.End
+                                                )
                                             )
-                                        )
-                                        Text(
-                                            text = if (canScrollRight) "Next 5 ›" else "‹ First 5",
-                                            maxLines = 1,
-                                            modifier = GlanceModifier
-                                                .cornerRadius(8.dp)
-                                                .background(pillBgColor)
-                                                .clickable(toggleScrollAction)
-                                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                                            style = TextStyle(
-                                                color = ColorProvider(Color(0xFF7DD3FC)),
-                                                fontSize = tenDayHeaderSp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        )
+                                        }
                                     }
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
 
-                                Box(
-                                    modifier = GlanceModifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 8.dp)
-                                        .height(1.dp)
-                                        .background(sliderDividerColor)
-                                ) {}
+                                if (sliderDividerAlpha > 0.005f) {
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp)
+                                            .height(1.dp)
+                                            .background(sliderDividerColor)
+                                    ) {}
+                                } else {
+                                    Spacer(modifier = GlanceModifier.height(1.dp))
+                                }
 
                                 if (swipeStripShellRemoteViews != null) {
                                     AndroidRemoteViews(
@@ -2352,7 +2408,7 @@ private fun WidgetCardSurface(
                                                     .width(22.dp)
                                                     .height(if (isTall) 50.dp else 40.dp)
                                                     .cornerRadius(8.dp)
-                                                    .background(pillBgColor)
+                                                    .background(sliderPillBgColor)
                                                     .clickable(
                                                         actionSendBroadcast(
                                                             createScrollForecastBroadcastIntent(context, nextLeftOffset)
@@ -2432,7 +2488,7 @@ private fun WidgetCardSurface(
                                                     .width(22.dp)
                                                     .height(if (isTall) 50.dp else 40.dp)
                                                     .cornerRadius(8.dp)
-                                                    .background(pillBgColor)
+                                                    .background(sliderPillBgColor)
                                                     .clickable(
                                                         actionSendBroadcast(
                                                             createScrollForecastBroadcastIntent(context, nextRightOffset)
@@ -2451,6 +2507,25 @@ private fun WidgetCardSurface(
                                                 )
                                             }
                                         }
+                                    }
+                                }
+
+                                if (model.days.size > 5) {
+                                    if (topArrowEqualizerSpacerDp > 0.25f) {
+                                        Spacer(modifier = GlanceModifier.height(topArrowEqualizerSpacerDp.dp))
+                                    }
+                                    Box(
+                                        modifier = GlanceModifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Image(
+                                            provider = ImageProvider(swipeArrowsBmp.bitmap),
+                                            contentDescription = "Swipe forecast",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = GlanceModifier
+                                                .width(swipeArrowsBmp.widthDp.dp)
+                                                .height(swipeArrowsBmp.heightDp.dp)
+                                        )
                                     }
                                 }
                             }

@@ -172,6 +172,8 @@ data class RegionalPrecipMarker(
     }
 
     companion object {
+        const val MAX_FORECAST_HOURS = 36
+
         fun formatInches(inches: Double): String {
             val safe = inches.coerceAtLeast(0.0)
             return when {
@@ -182,6 +184,28 @@ data class RegionalPrecipMarker(
         }
     }
 }
+
+class ForecastGridCell(
+    val latitude: Double,
+    val longitude: Double,
+    val hourlyCloudCoverPct: IntArray,
+    val hourlyLowCloudPct: IntArray,
+    val hourlyHighCloudPct: IntArray,
+    val hourlyRainInches: FloatArray,
+    val hourlySnowInches: FloatArray
+)
+
+data class ForecastCloudGrid(
+    val cacheKey: String,
+    val rows: Int,
+    val cols: Int,
+    val southLat: Double,
+    val northLat: Double,
+    val westLon: Double,
+    val eastLon: Double,
+    val baseUtcHourIndex: Int,
+    val cells: List<ForecastGridCell>
+)
 
 sealed interface SelectedRadarOverlayItem {
     data class Hazard(val feature: SevereHazardFeature) : SelectedRadarOverlayItem
@@ -327,7 +351,9 @@ object RadarProjection {
         val tenMinMs = 10 * 60_000L
         val snappedNowMs = (nowEpochMillis / tenMinMs) * tenMinMs
         val gibsLatestSafeMs = snappedNowMs - (20 * 60_000L)
-        val clockFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+        val liveClockFmt = DateTimeFormatter.ofPattern("h:mm a", Locale.US)
+            .withZone(ZoneId.systemDefault())
+        val fcstClockFmt = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.US)
             .withZone(ZoneId.systemDefault())
         val gibsFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:00'Z'", Locale.US)
             .withZone(ZoneOffset.UTC)
@@ -357,19 +383,32 @@ object RadarProjection {
             FrameSpec(180, true, "+3h Fcst", null, "hrrr::REFD-F0180-0", 3),
             FrameSpec(360, true, "+6h Fcst", null, "hrrr::REFD-F0360-0", 6),
             FrameSpec(540, true, "+9h Fcst", null, "hrrr::REFD-F0540-0", 9),
-            FrameSpec(720, true, "+12h Fcst", null, "hrrr::REFD-F0720-0", 12)
+            FrameSpec(720, true, "+12h Fcst", null, "hrrr::REFD-F0720-0", 12),
+            FrameSpec(900, true, "+15h Fcst", null, "hrrr::REFD-F0900-0", 15),
+            FrameSpec(1080, true, "+18h Fcst", null, "hrrr::REFD-F1080-0", 18),
+            FrameSpec(1260, true, "+21h Fcst", null, "hrrr::REFD-F1260-0", 21),
+            FrameSpec(1440, true, "+24h Fcst", null, "hrrr::REFD-F1440-0", 24),
+            FrameSpec(1620, true, "+27h Fcst", null, "hrrr::REFD-F1620-0", 27),
+            FrameSpec(1800, true, "+30h Fcst", null, "hrrr::REFD-F1800-0", 30),
+            FrameSpec(1980, true, "+33h Fcst", null, "hrrr::REFD-F1980-0", 33),
+            FrameSpec(2160, true, "+36h Fcst", null, "hrrr::REFD-F2160-0", 36)
         )
 
         return specs.mapIndexed { idx, s ->
             val frameMs = snappedNowMs + s.offsetMin * 60_000L
             val gibsMs = minOf(frameMs, gibsLatestSafeMs)
+            val formattedClock = if (s.isForecast) {
+                fcstClockFmt.format(Instant.ofEpochMilli(frameMs))
+            } else {
+                liveClockFmt.format(Instant.ofEpochMilli(frameMs))
+            }
             RadarTimelineFrame(
                 index = idx,
                 offsetMinutes = s.offsetMin,
                 epochMillis = frameMs,
                 isForecast = s.isForecast,
                 relativeLabel = s.relLabel,
-                clockLabel = clockFmt.format(Instant.ofEpochMilli(frameMs)),
+                clockLabel = formattedClock,
                 iemNexradLayer = s.nexradLayer,
                 iemHrrrLayer = s.hrrrLayer,
                 includeMrmsPrecipType = (s.offsetMin == 0),

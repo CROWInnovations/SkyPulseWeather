@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextPaint
+import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
@@ -87,6 +88,79 @@ object WidgetBitmapRenderer {
             textSize = virtualFontSizeSp * safeFontScale * density
         }
         return (paint.measureText(text) * 1.035f / density) + 2f
+    }
+
+    /**
+     * Measures the exact single-line `includeFontPadding="false"` height and baseline descent in
+     * widget `dp` for 10-day forecast items so the `ListView` wraps its content without dead air.
+     */
+    internal fun measureNoPadBoldLineMetricsDp(
+        context: Context,
+        virtualFontSizeSp: Float,
+        fontScale: Float
+    ): Pair<Float, Float> {
+        val density = context.resources.displayMetrics.density.safeClamp(1.5f, 4.0f)
+        val safeFontScale = fontScale.safeClamp(0.85f, 1.45f)
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT_BOLD
+            textSize = virtualFontSizeSp * safeFontScale * density
+        }
+        val fm = paint.fontMetrics
+        val lineHeightDp = ceil((fm.descent - fm.ascent).toDouble()).toFloat().coerceAtLeast(1f) / density
+        val descentDp = fm.descent.coerceAtLeast(0f) / density
+        return lineHeightDp to descentDp
+    }
+
+    /**
+     * Renders the centered bottom `"⇄"` swipe-direction symbol cropped tightly to its true glyph
+     * ink bounds (`0.6dp` symmetric shadow pad) so vertical spacing above and below `"⇄"` is exact.
+     */
+    internal fun renderSwipeArrowsBitmap(
+        context: Context,
+        requestedRealSp: Float,
+        hostResizeRatio: Float,
+        fontScale: Float,
+        textColorArgb: Int
+    ): StyledTempBitmap {
+        val symbol = "⇄"
+        val density = context.resources.displayMetrics.density.safeClamp(1.5f, 4.0f)
+        val safeHostRatio = hostResizeRatio.safeClamp(0.65f, 1.25f)
+        val virtualPxPerDp = (density * safeHostRatio).coerceAtLeast(1.0f)
+        val safeFontScale = fontScale.safeClamp(0.85f, 1.45f)
+
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            color = textColorArgb
+            textSize = requestedRealSp.safeClamp(5.5f, 18.0f) * safeFontScale * density
+        }
+        val inkBounds = Rect()
+        paint.getTextBounds(symbol, 0, symbol.length, inkBounds)
+        val adv = paint.measureText(symbol)
+        val leftPx = min(0f, inkBounds.left.toFloat())
+        val rightPx = max(adv, inkBounds.right.toFloat())
+
+        val padVertPx = ceil(0.6f * virtualPxPerDp).toInt().coerceAtLeast(1)
+        val padHorizPx = ceil(1.2f * virtualPxPerDp).toInt().coerceAtLeast(2)
+        val bmpW = ceil((rightPx - leftPx) + padHorizPx * 2).toInt().coerceAtLeast(6)
+        val bmpH = (inkBounds.height().coerceAtLeast(1) + padVertPx * 2).coerceAtLeast(4)
+
+        val bitmap = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        paint.setShadowLayer(
+            1.4f * density,
+            0f,
+            0.5f * density,
+            0xB0040C1A.toInt()
+        )
+        val drawX = padHorizPx - leftPx
+        val drawY = padVertPx - inkBounds.top.toFloat()
+        canvas.drawText(symbol, drawX, drawY, paint)
+
+        return StyledTempBitmap(
+            bitmap = bitmap,
+            widthDp = bmpW / virtualPxPerDp,
+            heightDp = bmpH / virtualPxPerDp
+        )
     }
 
     /**
@@ -271,6 +345,36 @@ object WidgetBitmapRenderer {
         return wPx to hPx
     }
 
+    internal fun resolveTopTimeBarAlphas(
+        isSolarArcDay: Boolean,
+        transparencyPct: Int
+    ): Pair<Int, Int> {
+        val baseTop = if (isSolarArcDay) 0xA4 else 0xB8
+        val baseMid = if (isSolarArcDay) 0x54 else 0x66
+        val defTop = (baseTop * 0.20f).roundToInt()
+        val defMid = (baseMid * 0.20f).roundToInt()
+        val defPct = UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT
+        val safePct = transparencyPct.safeClamp(
+            UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+            UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+        )
+        return when {
+            safePct == defPct -> defTop to defMid
+            safePct < defPct -> {
+                val t = (safePct.toFloat() / defPct.coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+                val topA = (255f + (defTop - 255f) * t).roundToInt().safeClamp(0, 255)
+                val midA = (245f + (defMid - 245f) * t).roundToInt().safeClamp(0, 255)
+                topA to midA
+            }
+            else -> {
+                val t = ((safePct - defPct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+                val topA = (defTop * (1f - t)).roundToInt().safeClamp(0, 255)
+                val midA = (defMid * (1f - t)).roundToInt().safeClamp(0, 255)
+                topA to midA
+            }
+        }
+    }
+
     fun renderWidgetSceneBackdrop(
         context: Context,
         condition: WeatherCondition,
@@ -285,6 +389,7 @@ object WidgetBitmapRenderer {
         widthPx: Int = 408,
         heightPx: Int = 320,
         topReservedFraction: Float = 0f,
+        topBarTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT,
         maxMoonBottomFraction: Float = 0.64f,
         horizonFraction: Float = 0.68f,
         suppressStaticRainStreaks: Boolean = false
@@ -311,9 +416,15 @@ object WidgetBitmapRenderer {
 
         val isSolarArcDay = isDay && !hasTornadoWarning &&
             (condition == WeatherCondition.CLEAR_DAY || condition == WeatherCondition.PARTLY_CLOUDY_DAY)
+        val isDaytimeOvercast = isDay && !hasTornadoWarning &&
+            (condition == WeatherCondition.OVERCAST || condition == WeatherCondition.FOG)
         val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
-        val solarSunScale = if (condition == WeatherCondition.CLEAR_DAY) 1.0f else 0.94f
-        val solarArcPos = if (isSolarArcDay) {
+        val solarSunScale = when {
+            condition == WeatherCondition.CLEAR_DAY -> 1.0f
+            safeClouds >= 65 -> 0.82f
+            else -> 0.94f
+        }
+        val solarArcPos = if (isSolarArcDay || isDaytimeOvercast) {
             SolarSkyRenderer.computeSolarArcPosition(
                 w = w,
                 h = h,
@@ -326,7 +437,7 @@ object WidgetBitmapRenderer {
             null
         }
 
-        if (solarArcPos != null) {
+        if (isSolarArcDay && solarArcPos != null) {
             // Dynamic daytime sky gradient + dawn/dusk horizon dome matching Full Screen
             SolarSkyRenderer.drawDaylightSkyBackdrop(
                 canvas = canvas,
@@ -336,6 +447,17 @@ object WidgetBitmapRenderer {
                 solarElevation = solarElevation,
                 pos = solarArcPos,
                 sunIntensityScale = solarSunScale
+            )
+        } else if (isDaytimeOvercast && solarArcPos != null) {
+            // Natural cool silver-slate daylight overcast sky (distinct from dark storm clouds)
+            SolarSkyRenderer.drawDaytimeOvercastBackdrop(
+                canvas = canvas,
+                w = w,
+                h = h,
+                dayProgress = dayProgress,
+                solarElevation = solarElevation,
+                pos = solarArcPos,
+                isFog = condition == WeatherCondition.FOG
             )
         } else {
             // 1. Decode matching photorealistic 3D sky scene (tornado strictly ONLY when hasTornadoWarning == true)
@@ -396,11 +518,12 @@ object WidgetBitmapRenderer {
             }
         }
 
-        // 2. Readability scrim (light on dynamic solar skies so full-screen white-gold sun stays vibrant)
+        // 2. Readability scrim (light on daytime skies so sunny & daytime-cloudy scenes never turn storm-dark)
         paint.style = Paint.Style.FILL
-        val topScrim = if (isSolarArcDay) "#1E061020" else "#48050D1C"
-        val midScrim = if (isSolarArcDay) "#16061020" else "#36061022"
-        val botScrim = if (isSolarArcDay) "#5E051020" else "#86040A17"
+        val isBrightDaySky = isSolarArcDay || isDaytimeOvercast
+        val topScrim = if (isBrightDaySky) "#1E061020" else "#48050D1C"
+        val midScrim = if (isBrightDaySky) "#16061020" else "#36061022"
+        val botScrim = if (isBrightDaySky) "#56051020" else "#86040A17"
         paint.shader = LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
@@ -465,8 +588,9 @@ object WidgetBitmapRenderer {
                     canvas.drawBitmap(farWisp, null, RectF(fLeft, fTop, fLeft + fw, fTop + fh), paint)
                     paint.alpha = 255
                 }
-            } else if (solarArcPos != null) {
+            } else if (isSolarArcDay && solarArcPos != null) {
                 // Exact Full-Screen Sun moving smoothly from Sunrise horizon -> Midday apex -> Sunset horizon
+                val sunTopBleed = (topBarTransparencyPct.safeClamp(0, 100) / 100f).safeClamp(0f, 1f)
                 SolarSkyRenderer.drawMovingFullScreenSun(
                     context = context,
                     canvas = canvas,
@@ -476,27 +600,29 @@ object WidgetBitmapRenderer {
                     solarElevation = solarElevation,
                     pos = solarArcPos,
                     topReservedFraction = safeTopFrac,
+                    topBarSunBleedFraction = sunTopBleed,
                     sunIntensityScale = solarSunScale,
                     shimmerPhase = 0f
                 )
             }
 
-            // When Time Display is ON, keep top header band clean above the Moon/Sun so Time sits strictly on top
+            // When Time Display is ON, render top header band with user-selected 0-100% transparency
             if (safeTopFrac > 0.01f) {
-                val bandBottom = h * (safeTopFrac + 0.04f)
-                paint.style = Paint.Style.FILL
-                paint.shader = LinearGradient(
-                    0f, 0f, 0f, bandBottom,
-                    intArrayOf(
-                        Color.parseColor(if (isSolarArcDay) "#A4072A5E" else "#B8060F20"),
-                        Color.parseColor(if (isSolarArcDay) "#540A397A" else "#66071328"),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.72f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawRect(0f, 0f, w, bandBottom, paint)
-                paint.shader = null
+                val (topA, midA) = resolveTopTimeBarAlphas(isBrightDaySky, topBarTransparencyPct)
+                if (topA > 0 || midA > 0) {
+                    val bandBottom = h * (safeTopFrac + 0.04f)
+                    val topColor = if (isBrightDaySky) Color.argb(topA, 7, 42, 94) else Color.argb(topA, 6, 15, 32)
+                    val midColor = if (isBrightDaySky) Color.argb(midA, 10, 57, 122) else Color.argb(midA, 7, 19, 40)
+                    paint.style = Paint.Style.FILL
+                    paint.shader = LinearGradient(
+                        0f, 0f, 0f, bandBottom,
+                        intArrayOf(topColor, midColor, Color.TRANSPARENT),
+                        floatArrayOf(0f, 0.72f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, w, bandBottom, paint)
+                    paint.shader = null
+                }
             }
 
             if (isStorm && !suppressStaticRainStreaks) {
@@ -623,6 +749,7 @@ object WidgetBitmapRenderer {
         widthPx: Int,
         heightPx: Int,
         topReservedFraction: Float = 0f,
+        topBarTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT,
         horizonFraction: Float = 0.68f
     ): Triple<Bitmap, Bitmap, Bitmap>? {
         val isSolarDay = isDay && !hasTornadoWarning &&
@@ -632,6 +759,7 @@ object WidgetBitmapRenderer {
         }
 
         val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
+        val topBleedFrac = (topBarTransparencyPct.safeClamp(0, 100) / 100f).safeClamp(0f, 1f)
         val safeW = (widthPx * 0.54f).roundToInt().safeClamp(152, 232)
         val safeH = (heightPx * 0.54f).roundToInt().safeClamp(116, 188)
         val w = safeW.toFloat()
@@ -663,11 +791,12 @@ object WidgetBitmapRenderer {
             val midAlpha = (peakAlpha * 0.52f).roundToInt()
             val haloR = pos.coreRadius * 2.9f * scaleMul
 
-            val save = canvas.save()
-            val topClip = if (safeTopFrac > 0.01f) h * safeTopFrac else 0f
+            val rawTopClip = if (safeTopFrac > 0.01f) h * safeTopFrac else 0f
+            val topClip = if (topBleedFrac >= 0.999f) 0f else rawTopClip
             val botClip = if (solarElevation < 0.58f) pos.horizonY else h
-            canvas.clipRect(0f, topClip, w, botClip.coerceAtLeast(topClip + 1f))
 
+            val save = canvas.save()
+            canvas.clipRect(0f, topClip, w, botClip.coerceAtLeast(topClip + 1f))
             paint.style = Paint.Style.FILL
             paint.shader = RadialGradient(
                 pos.sunX, pos.sunY, haloR,
@@ -682,6 +811,28 @@ object WidgetBitmapRenderer {
             canvas.drawCircle(pos.sunX, pos.sunY, haloR, paint)
             paint.shader = null
             canvas.restoreToCount(save)
+
+            if (topClip > 0f && topBleedFrac > 0.001f) {
+                val topPeak = (peakAlpha * topBleedFrac).roundToInt().safeClamp(0, 255)
+                val topMid = (midAlpha * topBleedFrac).roundToInt().safeClamp(0, 255)
+                if (topPeak > 0) {
+                    val saveTop = canvas.save()
+                    canvas.clipRect(0f, 0f, w, topClip.coerceAtMost(botClip))
+                    paint.shader = RadialGradient(
+                        pos.sunX, pos.sunY, haloR,
+                        intArrayOf(
+                            Color.argb(topPeak, 255, 250, 215),
+                            Color.argb(topMid, 253, 186, 116),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, 0.48f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    canvas.drawCircle(pos.sunX, pos.sunY, haloR, paint)
+                    paint.shader = null
+                    canvas.restoreToCount(saveTop)
+                }
+            }
             return bmp
         }
 

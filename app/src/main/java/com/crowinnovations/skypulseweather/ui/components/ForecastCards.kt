@@ -78,21 +78,38 @@ fun GlassCard(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(22.dp)
+    val baseModifier = modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(surfaceColorOverride ?: palette.cardSurface)
+    val cardModifier = if (palette.cardBorder.alpha >= 0.005f) {
+        baseModifier.border(width = 1.dp, color = palette.cardBorder, shape = shape)
+    } else {
+        baseModifier
+    }
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(surfaceColorOverride ?: palette.cardSurface)
-            .border(width = 1.dp, color = palette.cardBorder, shape = shape)
-            .padding(contentPadding)
+        modifier = cardModifier.padding(contentPadding)
     ) {
         content()
     }
 }
 
+internal fun resolveForecastOutlineScale(transparencyPct: Int): Float {
+    val defPct = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT
+    val safePct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    return if (safePct <= defPct) {
+        1f
+    } else {
+        ((100 - safePct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+    }
+}
+
 internal fun resolveForecastCardSurfaceColor(
     palette: SkyPalette,
-    transparencyDeltaPct: Int,
+    transparencyPct: Int,
     backingTone: BackingTone = BackingTone.DEFAULT
 ): Color {
     val baseSurface = when (backingTone) {
@@ -104,33 +121,55 @@ internal fun resolveForecastCardSurfaceColor(
             alpha = (palette.cardSurface.alpha * 0.72f).safeClamp(0.20f, 0.88f)
         )
     }
-    if (transparencyDeltaPct == 0 && backingTone == BackingTone.DEFAULT) return baseSurface
-    val adjustedAlpha = (baseSurface.alpha - (transparencyDeltaPct / 100f)).safeClamp(0.06f, 0.98f)
+    val defPct = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT
+    val safePct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    if (safePct == defPct) return baseSurface
+    val adjustedAlpha = if (safePct < defPct) {
+        val t = (safePct.toFloat() / defPct.coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+        (1.0f + (baseSurface.alpha - 1.0f) * t).safeClamp(0f, 1f)
+    } else {
+        val t = ((safePct - defPct).toFloat() / (100 - defPct).coerceAtLeast(1).toFloat()).safeClamp(0f, 1f)
+        (baseSurface.alpha * (1.0f - t)).safeClamp(0f, 1f)
+    }
     return baseSurface.copy(alpha = adjustedAlpha)
 }
 
 internal fun resolveEffectiveForecastPalette(
     palette: SkyPalette,
-    transparencyDeltaPct: Int,
+    transparencyPct: Int,
     backingTone: BackingTone
 ): SkyPalette {
-    val surface = resolveForecastCardSurfaceColor(palette, transparencyDeltaPct, backingTone)
+    val surface = resolveForecastCardSurfaceColor(palette, transparencyPct, backingTone)
+    val outlineScale = resolveForecastOutlineScale(transparencyPct)
     return when {
         backingTone == BackingTone.LIGHTEN && surface.alpha >= 0.45f -> palette.copy(
             cardSurface = surface,
-            cardBorder = Color(0xB3FFFFFF),
+            cardBorder = Color(0xB3FFFFFF).copy(alpha = (0xB3 / 255f) * outlineScale),
             primaryText = Color(0xFF0B1324),
             secondaryText = Color(0xFF334155),
             accent = Color(0xFF0284C7)
         )
         backingTone == BackingTone.DARKEN -> palette.copy(
             cardSurface = surface,
-            cardBorder = Color(0x45FFFFFF),
+            cardBorder = Color(0x45FFFFFF).copy(alpha = (0x45 / 255f) * outlineScale),
             primaryText = Color(0xFFF8FAFC),
             secondaryText = Color(0xFFDCE7F5),
             accent = Color(0xFF38BDF8)
         )
-        else -> palette.copy(cardSurface = surface)
+        palette.cardSurface.red > 0.80f && surface.alpha < 0.35f -> palette.copy(
+            cardSurface = surface,
+            cardBorder = palette.cardBorder.copy(alpha = palette.cardBorder.alpha * outlineScale),
+            primaryText = Color(0xFFF8FAFC),
+            secondaryText = Color(0xFFDCE7F5),
+            accent = Color(0xFF7DD3FC)
+        )
+        else -> palette.copy(
+            cardSurface = surface,
+            cardBorder = palette.cardBorder.copy(alpha = palette.cardBorder.alpha * outlineScale)
+        )
     }
 }
 
@@ -377,7 +416,7 @@ fun HourlyForecastCard(
     hourly: List<HourlyForecastItem>,
     tempUnit: TempUnit,
     palette: SkyPalette,
-    transparencyDeltaPct: Int = 0,
+    transparencyPct: Int = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT,
     backingTone: BackingTone = BackingTone.DEFAULT,
     fontSizeSp: Float = UserPreferencesRepository.DEFAULT_FORECAST_FONT_SP,
     modifier: Modifier = Modifier
@@ -390,8 +429,19 @@ fun HourlyForecastCard(
     )
     // Fixed 12sp typography baseline so changing DEFAULT_FORECAST_FONT_SP never shifts rendered sp sizes
     val deltaSp = safeFontSp - 12.0f
-    val effPalette = resolveEffectiveForecastPalette(palette, transparencyDeltaPct, backingTone)
-    val pillAlpha = if (transparencyDeltaPct < 0) 0.22f else 0.14f
+    val defPct = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT
+    val safeTrPct = transparencyPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    val outlineScale = resolveForecastOutlineScale(safeTrPct)
+    val effPalette = resolveEffectiveForecastPalette(palette, safeTrPct, backingTone)
+    val pillBaseColor = Color(effPalette.cardBorder.red, effPalette.cardBorder.green, effPalette.cardBorder.blue, 1f)
+    val pillAlpha = if (safeTrPct < defPct) {
+        (0.14f + 0.08f * ((defPct - safeTrPct).toFloat() / defPct.coerceAtLeast(1).toFloat())).safeClamp(0f, 0.30f)
+    } else {
+        (0.14f * outlineScale).safeClamp(0f, 0.14f)
+    }
     val headerStyle = MaterialTheme.typography.labelMedium.copy(
         fontSize = (12f + deltaSp.safeClamp(-4f, 4f) * 0.45f).coerceAtLeast(9f).sp
     )
@@ -456,8 +506,14 @@ fun HourlyForecastCard(
                         modifier = Modifier
                             .widthIn(min = pillMinWidthDp)
                             .heightIn(min = pillMinHeightDp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(effPalette.cardBorder.copy(alpha = pillAlpha))
+                            .let { m ->
+                                if (pillAlpha >= 0.004f) {
+                                    m.clip(RoundedCornerShape(14.dp))
+                                        .background(pillBaseColor.copy(alpha = pillAlpha))
+                                } else {
+                                    m
+                                }
+                            }
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceBetween
@@ -503,7 +559,7 @@ fun FiveDayForecastCard(
     daily: List<DailyForecastItem>,
     tempUnit: TempUnit,
     palette: SkyPalette,
-    transparencyDeltaPct: Int = 0,
+    transparencyPct: Int = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT,
     backingTone: BackingTone = BackingTone.DEFAULT,
     fontSizeSp: Float = UserPreferencesRepository.DEFAULT_FORECAST_FONT_SP,
     modifier: Modifier = Modifier
@@ -517,7 +573,10 @@ fun FiveDayForecastCard(
     )
     // Fixed 12sp typography baseline so changing DEFAULT_FORECAST_FONT_SP never shifts rendered sp sizes
     val deltaSp = safeFontSp - 12.0f
-    val effPalette = resolveEffectiveForecastPalette(palette, transparencyDeltaPct, backingTone)
+    val outlineScale = resolveForecastOutlineScale(transparencyPct)
+    val effPalette = resolveEffectiveForecastPalette(palette, transparencyPct, backingTone)
+    val dividerBaseColor = Color(effPalette.cardBorder.red, effPalette.cardBorder.green, effPalette.cardBorder.blue, 1f)
+    val dividerAlpha = (0.30f * outlineScale).safeClamp(0f, 0.30f)
     val overallMin = tenDays.minOf { it.lowCelsius }
     val overallMax = tenDays.maxOf { it.highCelsius }
     val safeSpan = (overallMax - overallMin).coerceAtLeast(1.0)
@@ -596,9 +655,13 @@ fun FiveDayForecastCard(
 
                 tenDays.forEachIndexed { idx, day ->
                     if (idx > 0) {
-                        HorizontalDivider(
-                            color = effPalette.cardBorder.copy(alpha = 0.30f)
-                        )
+                        if (dividerAlpha >= 0.004f) {
+                            HorizontalDivider(
+                                color = dividerBaseColor.copy(alpha = dividerAlpha)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.height(1.dp))
+                        }
                     }
 
                     val startFraction = ((day.lowCelsius - overallMin) / safeSpan)

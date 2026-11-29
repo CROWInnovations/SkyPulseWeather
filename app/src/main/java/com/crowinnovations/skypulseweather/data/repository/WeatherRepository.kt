@@ -418,7 +418,8 @@ class WeatherRepository @Inject constructor(
                         DEFAULT_OPEN_METEO_FORECAST_URL
                 }
 
-                val isUsLocation = location.countryCode.equals("US", ignoreCase = true)
+                val isUsLocation = location.countryCode.equals("US", ignoreCase = true) ||
+                    location.countryCode.equals("USA", ignoreCase = true)
                 val shouldFetchAlerts = isUsLocation &&
                     (force || existingForLoc == null || (now - existingForLoc.alertsFetchedAtMillis) >= ALERTS_CADENCE_MS)
 
@@ -561,7 +562,17 @@ class WeatherRepository @Inject constructor(
         latitude: Double,
         longitude: Double
     ): Pair<List<NwsForecastPeriodDto>, List<NwsForecastPeriodDto>> {
-        return withTimeoutOrNull(6_500L) {
+        suspend fun loadPeriodsWithRetry(url: String): List<NwsForecastPeriodDto> {
+            val first = runCatching { nwsApi.getGridForecast(url).properties?.periods.orEmpty() }
+            if (first.isSuccess && first.getOrNull()!!.isNotEmpty()) {
+                return first.getOrNull()!!
+            }
+            kotlinx.coroutines.delay(300L)
+            return runCatching { nwsApi.getGridForecast(url).properties?.periods.orEmpty() }
+                .getOrDefault(emptyList())
+        }
+
+        return withTimeoutOrNull(10_000L) {
             runCatching {
                 val endpoints = nwsGridCache[cellKey] ?: run {
                     val latStr = String.format(Locale.US, "%.4f", latitude)
@@ -577,16 +588,10 @@ class WeatherRepository @Inject constructor(
                 }
                 coroutineScope {
                     val hourlyDef = async {
-                        endpoints.hourlyUrl?.let { url ->
-                            runCatching { nwsApi.getGridForecast(url).properties?.periods.orEmpty() }
-                                .getOrDefault(emptyList())
-                        } ?: emptyList()
+                        endpoints.hourlyUrl?.let { loadPeriodsWithRetry(it) } ?: emptyList()
                     }
                     val dailyDef = async {
-                        endpoints.dailyUrl?.let { url ->
-                            runCatching { nwsApi.getGridForecast(url).properties?.periods.orEmpty() }
-                                .getOrDefault(emptyList())
-                        } ?: emptyList()
+                        endpoints.dailyUrl?.let { loadPeriodsWithRetry(it) } ?: emptyList()
                     }
                     hourlyDef.await() to dailyDef.await()
                 }
@@ -715,6 +720,7 @@ class WeatherRepository @Inject constructor(
                         cloudCoverTotal = hourlyDto.cloudCover.getOrNull(i) ?: -1,
                         cloudCoverLow = hourlyDto.cloudCoverLow.getOrNull(i) ?: -1,
                         directRadiationWm2 = hourlyDto.directRadiation.getOrNull(i) ?: -1.0,
+                        shortwaveRadiationWm2 = hourlyDto.shortwaveRadiation.getOrNull(i) ?: -1.0,
                         nwsPeriod = slotNws
                     ).weatherCode
                 }

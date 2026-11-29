@@ -1,6 +1,6 @@
-# SkyPulse Weather v2.0.3 — Architecture & Widget Touch Specification
+# SkyPulse Weather v2.0.8 — Architecture & Widget Touch Specification
 
-This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.3` (`versionCode = 19`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
+This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.8` (`versionCode = 24`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
 
 ---
 
@@ -13,7 +13,7 @@ Expanded widgets (`4×2`, `5×2`, `5×3`) must simultaneously satisfy **both** u
 
 ### 1.1 Exact Structural Layout (`WeatherGlanceWidget.kt`)
 
-Inside `ExpandedTenDayCard`, the widget is structured as an **unclickable** outer root `Box` -> `Column`, containing **two sibling zones**:
+Inside `WidgetCardSurface`, expanded 10-day widgets are structured as an **unclickable** outer root `Box` -> `Column`, containing **two sibling zones**:
 
 ```text
 Root Box (NO .clickable — background sky Image only)
@@ -27,8 +27,10 @@ Root Box (NO .clickable — background sky Image only)
       │
       └── ZONE 2: Bottom 10-Day Forecast Slider Strip (Sibling BELOW Zone 1)
            └── Column (fillMaxWidth, NO .clickable!)
-                ├── Optional subtle divider + backing Box
-                └── AndroidRemoteViews(swipeTenDayStripRv)     <-- Isolated 10-day ListView
+                ├── Balanced Header: Sunrise/Sunset (Start) · "10-Day Forecast" (Center) · "Next 5 ›" (End)
+                ├── Optional subtle divider + backing Box (hidden cleanly at 100% transparency)
+                ├── AndroidRemoteViews(swipeTenDayStripRv)     <-- Isolated 10-day ListView
+                └── Centered bottom "⇄" indicator (equal vertical spacing above & below)
 ```
 
 > [!CAUTION]
@@ -38,7 +40,7 @@ Root Box (NO .clickable — background sky Image only)
 
 ### 1.2 Exact Samsung One UI 7 (`HoneySpace`) Touch-Slop Physics & Why `SWIPE_LIST_SCALE = 1.0f` Is Mandatory
 
-On high-density Samsung One UI 7 devices (e.g., Galaxy S25 series at `450 dpi`, `120Hz` / `8ms` touch cadence), `com.sec.android.app.launcher` (`HoneySpace`) enforces **two different touch-slop thresholds** simultaneously when a finger touches an `AppWidgetHostView`:
+On high-density Samsung One UI 7 devices (e.g., `450 dpi`, `120Hz` / `8ms` touch cadence), `com.sec.android.app.launcher` (`HoneySpace`) enforces **two different touch-slop thresholds** simultaneously when a finger touches an `AppWidgetHostView`:
 
 1. **`HoneySpace.LongPressTouchController` (`QuickOptionPopup` / Widget Settings Menu)**:
    - Starts a `387ms` long-press coroutine on `ACTION_DOWN`.
@@ -83,35 +85,52 @@ All four components below must remain intact together:
 ## 2. True `1:1` Typography & Responsive Layout Invariants
 
 1. **Direct `1:1` `sp` Font Mapping (`WeatherGlanceWidget.kt` & `WeatherScreen.kt`)**:
-   - User-selected font sizes (`0.5sp` increments) map directly to physical `sp` (`prefs.widgetDetailsFontSizeSp` -> `detailsSp`; `prefs.widgetSliderFontSizeSp` -> `hiLoSp` & `(sliderSp - 0.5f)` date label).
+   - User-selected font sizes (`0.5sp` increments) map directly to physical `sp` (`prefs.widgetDetailsFontSizeSp` -> `detailsSp`; `prefs.widgetDataFontSizeSp` -> `hiLoSp`, `(sliderSp - 0.5f)` date label, & `(sliderSp - 1.0f)` bottom `⇄` arrows).
    - Layout allocation reference constants (`WIDGET_SLIDER_LAYOUT_REF_SP = 12.0f`, `WIDGET_DETAILS_LAYOUT_REF_SP = 13.0f`, `WIDGET_TEMP_MINI_REF_SP = 46.0f`) remain strictly decoupled from `UserPreferencesRepository` default values so changing default preferences never shifts physical font rendering.
 2. **Single-Line Non-Wrapping Headers & Safe Range Clamping**:
-   - Every header, status row, and radar pill enforces `maxLines = 1`, `softWrap = false`, and `TextOverflow.Ellipsis` with constrained `Modifier.weight(1f)` flex groups.
+   - Every header, status row, settings group header, and radar pill enforces `maxLines = 1`, `softWrap = false`, and `TextOverflow.Ellipsis` with constrained `Modifier.weight(1f)` flex groups.
    - Dynamic layout ranges always guard `maxVal >= minVal` (`safeClamp(minVal, maxVal)`) so narrow widgets or landscape viewports never throw `IllegalArgumentException`.
 
 ---
 
-## 3. Live Radar, Moving Clouds & Severe Weather Pipeline
+## 3. Live 36-Hour Radar, Moving Clouds & Severe Weather Pipeline
 
 - **Entry Point**: Top header bar Radar icon in `ui/WeatherScreen.kt` opens `ui/components/WeatherRadarMapScreen.kt` centered on the active location (`City, State` or `ZIP`).
 - **Base Maps (`RadarTileLoader`)**: Non-cancelling `SupervisorJob + Dispatchers.IO` tile loader with memory `LruCache` + disk cache serving keyless ArcGIS `World_Imagery` + single-zoom (`fallbackParentLookup = false`) `World_Boundaries_and_Places` labels for **Satellite** mode and `World_Street_Map` for **Street Map** mode.
-- **Weather Layers (`data/remote/RadarMapRepository.kt`)**:
-  - `-2h` through `LIVE NOW` to `+12h` timeline combining volumetric GOES IR clouds, quality-controlled NOAA MRMS (`q2-hsr`) / NEXRAD / HRRR contoured precipitation & winter-precip radar (with `< 12 dBZ` clear-air clutter stripping and despeckling), live NOAA/NWS alert polygons, NOAA NHC tropical cyclones, and Open-Meteo regional rain/snow accumulation badges.
+- **Weather Layers (`data/remote/RadarMapRepository.kt` & `domain/RadarMapModels.kt`)**:
+  - `-2h` through `LIVE NOW` out to **`+36h Fcst`** timeline combining volumetric GOES IR clouds (past/live) + continuous `5×5` (`forecast_days=3`) Hermite-interpolated hourly forecast cloud-deck & precipitation fields across both **Satellite** and **Street Map** (`lightBaseMap` contrast-tuned), quality-controlled NOAA MRMS (`q2-hsr`) / NEXRAD / HRRR (`hrrr::REFD-F0060-0` .. `hrrr::REFD-F2160-0`) contoured precipitation & winter-precip radar (with `< 12 dBZ` clear-air clutter stripping and despeckling), live NOAA/NWS alert polygons, NOAA NHC tropical cyclones, and 36-hour Open-Meteo regional rain/snow accumulation badges.
 
 ---
 
-## 4. Unified Photographic Solar Arc & Timezone-Accurate Celestial Engine (`v2.0.3`)
+## 4. Unified Photographic Solar Arc, Celestial Engine & Balanced 10-Day Widget Header (`v2.0.8`)
 
 - **Resolver (`domain/CelestialTime.kt`) & Renderer (`ui/components/SolarSkyRenderer.kt`)**:
   - Combines Open-Meteo localized `daily.sunrise` & `daily.sunset` timestamps with NOAA Astronomical Solar Position equations (`90.833°` zenith) in each location's own IANA timezone (`ZoneId.of(timezoneId)`).
   - Extracts a seamless inverse-`SCREEN` photographic sun sprite directly from `R.drawable.sky_sunny_clear_3d` so both Full Screen (`SkyBackdrop`) and Home-Screen Widgets (`WidgetBitmapRenderer`) render the exact same photographic white-hot core, golden-peach aureole, and diagonal sunbeams.
-  - Computes continuous `dayProgress` (`0.0` Sunrise → `0.5` Solar Noon → `1.0` Sunset) and `solarElevation` so the sun rises up out of the dawn horizon, climbs to its midday apex, and descends into the sunset horizon (`horizonFraction = 0.402f` above the Hourly Forecast card on portrait Full Screen; aligned to the top of the 10-Day Forecast bar on expanded widgets).
-  - Dynamically evaluates `isDay`, evening/night `LunarPhaseCalculator` true selenocentric elongation, and upcoming `Sunrise: <time>` / `Sunset: <time>` (`0.5sp` smaller than Moon Phase in `#E2E8F0` grey directly below Moon Phase above the 10-day bar, showing today's `Sunset: <time>` after actual sunrise and the next `Sunrise: <time>` after actual sunset), paired with 15-minute daytime arc & sunrise/sunset `AlarmManager.setWindow` widget transitions.
+  - Computes continuous `dayProgress` (`0.0` Sunrise -> `0.5` Solar Noon -> `1.0` Sunset) and `solarElevation` so the sun rises up out of the dawn horizon, climbs to its midday apex, and descends into the sunset horizon (`horizonFraction = 0.402f` above the Hourly Forecast card on portrait Full Screen; aligned to the top of the 10-Day Forecast bar on expanded widgets).
+  - Dynamically evaluates `isDay`, evening/night `LunarPhaseCalculator` true selenocentric elongation, and upcoming `Sunrise: <time>` / `Sunset: <time>` (showing today's `Sunset: <time>` after actual sunrise and the next `Sunrise: <time>` after actual sunset), paired with 15-minute daytime arc & sunrise/sunset `AlarmManager.setWindow` widget transitions.
+- **Expanded Widget 10-Day Header & Equalized `"⇄"` Footer (`WeatherGlanceWidget.kt`, `WidgetBitmapRenderer.kt`)**:
+  - Header row aligns `Sunrise: <time>` / `Sunset: <time>` on the left, centers `"10-Day Forecast"`, and keeps `"Next 5 ›"` / `"‹ First 5"` on the right (`autoFitBalancedTenDayHeaderSp`).
+  - Bottom `"⇄"` swipe indicator (`renderSwipeArrowsBitmap`, `8sp` at `9sp` slider default) sits centered below the 10-day `<ListView>` with equalized vertical gap above `"⇄"` (to Hi/Lo digit ink) and below `"⇄"` (to bottom edge of widget).
 
 ---
 
-## 5. Authoritative NOAA/NWS Gridpoint & Solar-Radiation Sky Reconciliation (`v2.0.3`)
+## 5. Authoritative NOAA/NWS Gridpoint & Solar-Radiation Sky Reconciliation (`v2.0.8`)
 
 - **Reconciler (`domain/SkyConditionReconciler.kt`) & Repository (`data/repository/WeatherRepository.kt`)**:
   - Concurrently fetches official U.S. **NOAA / National Weather Service (`api.weather.gov`)** 2.5 km NDFD gridded `forecastHourly` and `forecast` periods (with strict `https://api.weather.gov/gridpoints/...` SSRF host validation and per-cell endpoint caching) alongside Open-Meteo `cloud_cover_low`, `direct_radiation`, and `shortwave_radiation`.
-  - Upgrades Open-Meteo high-cirrus `WMO 3` (`Overcast`) false positives to `Mostly sunny` (`WMO 1`) or `Partly sunny` (`WMO 2`) whenever direct sunlight (`direct_radiation >= 75–165+ W/m²` with low cloud deck `<= 20–38%`) or official NWS sky conditions (`Sunny`, `Mostly Sunny`, `Partly Sunny`) indicate sunlit clouds rather than opaque low stratus, while preserving true `Overcast` when opaque low stratus blocks direct sunlight.
+  - Upgrades Open-Meteo high/mid-deck `WMO 3` (`Overcast`) false positives to `Mostly sunny` (`WMO 1`) or `Partly sunny` (`WMO 2`) whenever direct sunlight (`direct_radiation >= 75–165+ W/m²`), diffuse daylight transmission (`shortwave_radiation >= 135–160+ W/m²` with `cloud_cover_low <= 38%`), or official NWS sky conditions (`Sunny`, `Mostly Sunny`, `Partly Sunny`, `Mostly Cloudy` `/bkn`) indicate broken/sunlit clouds rather than opaque low stratus, while rendering true daytime `OVERCAST` with a natural silver-slate daylight sky instead of dark night/storm clouds.
+
+---
+
+## 6. `0%–100%` Piecewise Transparency Sliders & Per-Section Reset Defaults (`v2.0.8`)
+
+- **Defaults & Migration (`data/local/UserPreferencesRepository.kt`)**:
+  - Verified default slider positions: `Full Screen Forecast = 45%` (`11sp`), `Widget Details Below Temp = 85%` (`11sp`), `Widget 10-Day Forecast Slider = 86%` (`9sp`), `Widget Top Time & Date = 80%` (`16sp` Serif `#18FF18` `Left of Time`), `Widget Temp = 60sp` Default `#6AFF25`, `Full Screen Temp = 46sp` Serif `#FFFFFF`, `Full Screen Time = Off`.
+  - Legacy `*_delta_pct` DataStore keys migrate seamlessly in `preferencesFlow` to those exact percentages.
+- **Piecewise-Linear Alpha & Zero-Outline `100%` Rendering (`ForecastCards.kt`, `WeatherGlanceWidget.kt`, `WidgetBitmapRenderer.kt`)**:
+  - `0%` renders `1.0f` (`255`) solid dark or light shading per the section's Backing Tone / Theme.
+  - Default percentage renders the exact calibrated glassmorphic alpha (`0.55f`, `0.145f`, `0.14f`, `33/17` day or `37/20` night).
+  - `100%` renders `0.0f` (`0`) shading **and** fades `cardBorder`, inner hourly pills, 10-day dividers, and slider header pill shading to `0.0f` so zero box outline is visible.
+- **Settings UX (`ui/components/DialogsAndSheets.kt`)**:
+  - Each transparency row provides a smooth `0%–100%` Material3 `Slider` with live percentage readout and a dedicated far-right slider reset button, and all 8 customizable `SettingsGroupCard` headers include a compact `↻ Reset` pill to restore section defaults in a single tap.

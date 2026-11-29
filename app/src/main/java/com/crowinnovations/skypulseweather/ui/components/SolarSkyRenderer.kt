@@ -392,6 +392,67 @@ object SolarSkyRenderer {
     }
 
     /**
+     * Renders a natural daytime overcast / cloudy / foggy sky (cool silver-slate daylight with
+     * soft diffused upper-sky brightness rather than dark thunderstorm supercell clouds).
+     */
+    fun drawDaytimeOvercastBackdrop(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        dayProgress: Float,
+        solarElevation: Float,
+        pos: SolarArcPosition,
+        isFog: Boolean = false
+    ) {
+        val p = dayProgress.safeClamp(0f, 1f)
+        val elev = solarElevation.safeClamp(0f, 1f)
+        val isMorning = p < 0.5f
+        val horizonWarmth = ((0.38f - elev) / 0.38f).safeClamp(0f, 1f).pow(1.35f) * 0.55f
+
+        val baseTop = if (isFog) Color.parseColor("#546E87") else Color.parseColor("#3E5C7A")
+        val baseUpperMid = if (isFog) Color.parseColor("#738DA4") else Color.parseColor("#5F7E9B")
+        val baseLowerMid = if (isFog) Color.parseColor("#95ACC0") else Color.parseColor("#839FB8")
+        val baseBot = if (isFog) Color.parseColor("#B6C7D6") else Color.parseColor("#9FB7CC")
+
+        val warmTint = if (isMorning) Color.parseColor("#D6A79A") else Color.parseColor("#C98E76")
+        val skyTop = lerpColor(baseTop, Color.parseColor("#344966"), horizonWarmth)
+        val skyUpperMid = lerpColor(baseUpperMid, Color.parseColor("#586E8A"), horizonWarmth)
+        val skyLowerMid = lerpColor(baseLowerMid, warmTint, horizonWarmth * 0.70f)
+        val skyBot = lerpColor(baseBot, warmTint, horizonWarmth * 0.85f)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+            style = Paint.Style.FILL
+            shader = LinearGradient(
+                0f, 0f, 0f, h,
+                intArrayOf(skyTop, skyUpperMid, skyLowerMid, skyBot),
+                floatArrayOf(0f, 0.36f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, w, h, paint)
+        paint.shader = null
+
+        // Soft diffused silver-white daylight behind the cloud deck (no exposed sun disc)
+        val diffR = max(w * 0.56f, pos.coreRadius * 4.8f)
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+        paint.shader = RadialGradient(
+            pos.sunX,
+            pos.sunY.coerceAtMost(h * 0.42f),
+            diffR,
+            intArrayOf(
+                Color.argb(74, 236, 245, 255),
+                Color.argb(36, 206, 224, 242),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.52f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(pos.sunX, pos.sunY.coerceAtMost(h * 0.42f), diffR, paint)
+        paint.shader = null
+        paint.xfermode = null
+    }
+
+    /**
      * Step 2: Composites the extracted photographic Full-Screen Sun sprite (`sky_sunny_clear_3d`)
      * at `pos` with `PorterDuff.Mode.SCREEN`, smoothly warming its color temperature near sunrise
      * and sunset and clipping cleanly at `horizonY` as it rises out of or sinks into the horizon.
@@ -405,6 +466,7 @@ object SolarSkyRenderer {
         solarElevation: Float,
         pos: SolarArcPosition,
         topReservedFraction: Float = 0f,
+        topBarSunBleedFraction: Float = 0f,
         sunIntensityScale: Float = 1.0f,
         shimmerPhase: Float = 0f
     ) {
@@ -414,18 +476,16 @@ object SolarSkyRenderer {
         val isMorning = p < 0.5f
         val horizonWarmth = ((0.46f - elev) / 0.46f).safeClamp(0f, 1f).pow(1.30f)
         val sunScale = sunIntensityScale.safeClamp(0.25f, 1.15f)
+        val bleedFrac = topBarSunBleedFraction.safeClamp(0f, 1f)
         val pulse = 1.0f + 0.025f * sin(shimmerPhase * 2.0 * PI).toFloat()
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.FILTER_BITMAP_FLAG)
         val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
 
         val clipAtHorizon = elev < 0.48f
-        val topClipY = if (topReservedFraction > 0.01f) h * topReservedFraction * 0.86f else 0f
-        val saveClip = canvas.save()
-        if (topClipY > 0f || clipAtHorizon) {
-            val botClipY = if (clipAtHorizon) pos.horizonY else h
-            canvas.clipRect(0f, topClipY, w, botClipY.coerceAtLeast(topClipY + 1f))
-        }
+        val rawTopClipY = if (topReservedFraction > 0.01f) h * topReservedFraction * 0.86f else 0f
+        val topClipY = if (bleedFrac >= 0.999f) 0f else rawTopClipY
+        val botClipY = if (clipAtHorizon) pos.horizonY else h
 
         // Scale the 512x512 photographic sprite so its core matches `pos.coreRadius`
         val halfSpan = (pos.coreRadius * pulse) / (SPRITE_CORE_RADIUS_FRAC * 2f)
@@ -436,27 +496,40 @@ object SolarSkyRenderer {
             pos.sunY + halfSpan
         )
 
-        // Warm atmospheric Rayleigh tint when rising at sunrise or setting at sunset;
-        // pure 1:1 untouched photographic Full-Screen Sun throughout the rest of the day!
-        val rGain = (1.0f + 0.06f * horizonWarmth) * sunScale
-        val gGain = (1.0f - 0.10f * horizonWarmth) * sunScale
-        val bGain = (1.0f - 0.36f * horizonWarmth) * sunScale
-        paint.colorFilter = ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    rGain, 0f, 0f, 0f, 0f,
-                    0f, gGain, 0f, 0f, 0f,
-                    0f, 0f, bGain, 0f, 0f,
-                    0f, 0f, 0f, 1f, 0f
+        fun drawSunWithGain(gainScale: Float) {
+            val rGain = (1.0f + 0.06f * horizonWarmth) * sunScale * gainScale
+            val gGain = (1.0f - 0.10f * horizonWarmth) * sunScale * gainScale
+            val bGain = (1.0f - 0.36f * horizonWarmth) * sunScale * gainScale
+            paint.colorFilter = ColorMatrixColorFilter(
+                ColorMatrix(
+                    floatArrayOf(
+                        rGain, 0f, 0f, 0f, 0f,
+                        0f, gGain, 0f, 0f, 0f,
+                        0f, 0f, bGain, 0f, 0f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
                 )
             )
-        )
-        paint.xfermode = screenXfer
-        canvas.drawBitmap(sprite, null, dst, paint)
-        paint.colorFilter = null
-        paint.xfermode = null
+            paint.xfermode = screenXfer
+            canvas.drawBitmap(sprite, null, dst, paint)
+            paint.colorFilter = null
+            paint.xfermode = null
+        }
 
+        val saveClip = canvas.save()
+        if (topClipY > 0f || clipAtHorizon) {
+            canvas.clipRect(0f, topClipY, w, botClipY.coerceAtLeast(topClipY + 1f))
+        }
+        drawSunWithGain(1.0f)
         canvas.restoreToCount(saveClip)
+
+        // When top time/date bar transparency is increased (+10%..+90%), progressively reveal solar glow in [0, topClipY]
+        if (topClipY > 0f && bleedFrac > 0.001f) {
+            val saveTop = canvas.save()
+            canvas.clipRect(0f, 0f, w, topClipY.coerceAtMost(botClipY))
+            drawSunWithGain(bleedFrac)
+            canvas.restoreToCount(saveTop)
+        }
 
         // Glowing atmospheric horizon rim right where the rising/setting sun meets the horizon
         if (horizonWarmth > 0.12f) {

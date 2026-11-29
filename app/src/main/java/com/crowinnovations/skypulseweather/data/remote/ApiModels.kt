@@ -39,6 +39,7 @@ data class OpenMeteoHourlyDto(
     @SerialName("cloud_cover") val cloudCover: List<Int?> = emptyList(),
     @SerialName("cloud_cover_low") val cloudCoverLow: List<Int?> = emptyList(),
     @SerialName("direct_radiation") val directRadiation: List<Double?> = emptyList(),
+    @SerialName("shortwave_radiation") val shortwaveRadiation: List<Double?> = emptyList(),
     @SerialName("is_day") val isDay: List<Int?> = emptyList()
 )
 

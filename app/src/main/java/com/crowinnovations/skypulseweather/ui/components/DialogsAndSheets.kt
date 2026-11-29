@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Widgets
@@ -64,12 +65,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -424,7 +429,7 @@ fun SettingsDialog(
     onAdjustFullScreenTempFontSize: (Float) -> Unit,
     onFullScreenTempFontStyleSelect: (DisplayFontStyle) -> Unit,
     onFullScreenTempTextColorSelect: (Int) -> Unit,
-    onAdjustForecastTransparency: (Int) -> Unit = {},
+    onSetForecastTransparencyPct: (Int) -> Unit = {},
     onForecastBackingToneSelect: (BackingTone) -> Unit = {},
     onAdjustForecastFontSize: (Float) -> Unit = {},
     // Widget Display callbacks
@@ -433,15 +438,25 @@ fun SettingsDialog(
     onAdjustWidgetTimeFontSize: (Float) -> Unit,
     onWidgetTimeFontStyleSelect: (DisplayFontStyle) -> Unit,
     onWidgetTimeTextColorSelect: (Int) -> Unit,
+    onSetWidgetTimeTransparencyPct: (Int) -> Unit = {},
     onAdjustWidgetTempFontSize: (Float) -> Unit,
     onWidgetTempFontStyleSelect: (DisplayFontStyle) -> Unit,
     onWidgetTempTextColorSelect: (Int) -> Unit,
     onAdjustWidgetDetailsFontSize: (Float) -> Unit = {},
-    onAdjustWidgetDetailsTransparency: (Int) -> Unit = {},
+    onSetWidgetDetailsTransparencyPct: (Int) -> Unit = {},
     onWidgetDetailsBackingToneSelect: (BackingTone) -> Unit = {},
     onAdjustWidgetDataFontSize: (Float) -> Unit = {},
-    onAdjustWidgetSliderTransparency: (Int) -> Unit = {},
+    onSetWidgetSliderTransparencyPct: (Int) -> Unit = {},
     onWidgetSliderBackingToneSelect: (BackingTone) -> Unit = {},
+    // Per-Section Reset-to-Default callbacks
+    onResetGeneralUnitsSection: () -> Unit = {},
+    onResetFullScreenForecastThemeSection: () -> Unit = {},
+    onResetFullScreenTempSection: () -> Unit = {},
+    onResetFullScreenTimeSection: () -> Unit = {},
+    onResetWidgetDetailsSection: () -> Unit = {},
+    onResetWidgetSliderSection: () -> Unit = {},
+    onResetWidgetTempSection: () -> Unit = {},
+    onResetWidgetTimeSection: () -> Unit = {},
     onGatewaySave: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -572,7 +587,14 @@ fun SettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Group 1: Global Units (Shared across Full Screen & Widget)
-                        SettingsGroupCard(title = "GENERAL UNITS", hairline = hairline) {
+                        val isGeneralUnitsModified = preferences.tempUnit != TempUnit.FAHRENHEIT ||
+                            preferences.windUnit != WindUnit.MPH
+                        SettingsGroupCard(
+                            title = "GENERAL UNITS",
+                            hairline = hairline,
+                            isModified = isGeneralUnitsModified,
+                            onResetSection = onResetGeneralUnitsSection
+                        ) {
                             CompactSettingRow(label = "Temperature") {
                                 CompactSegmentedControl(
                                     options = listOf(
@@ -608,7 +630,16 @@ fun SettingsDialog(
                             accentColor = MaterialTheme.colorScheme.primary
                         )
 
-                        SettingsGroupCard(title = "FULL SCREEN · FORECAST & THEME", hairline = hairline) {
+                        val isFsForecastModified = preferences.themeMode != ThemeMode.SYSTEM ||
+                            preferences.forecastBackingTone != BackingTone.DEFAULT ||
+                            preferences.forecastTransparencyPct != UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT ||
+                            abs(preferences.forecastFontSizeSp - UserPreferencesRepository.DEFAULT_FORECAST_FONT_SP) > 0.05f
+                        SettingsGroupCard(
+                            title = "FULL SCREEN · FORECAST & THEME",
+                            hairline = hairline,
+                            isModified = isFsForecastModified,
+                            onResetSection = onResetFullScreenForecastThemeSection
+                        ) {
                             CompactSettingRow(label = "Theme") {
                                 CompactSegmentedControl(
                                     options = listOf(
@@ -638,25 +669,11 @@ fun SettingsDialog(
                                     }
                                 )
                             }
-                            CompactSettingRow(label = "Transparency") {
-                                val trDelta = preferences.forecastTransparencyDeltaPct
-                                val trLabel = when {
-                                    trDelta == 0 -> "Default"
-                                    trDelta > 0 -> "+${trDelta}%"
-                                    else -> "${trDelta}%"
-                                }
-                                FontBoostStepper(
-                                    currentLabel = trLabel,
-                                    canDecrease = trDelta > UserPreferencesRepository.MIN_FORECAST_TRANSPARENCY_DELTA_PCT,
-                                    canIncrease = trDelta < UserPreferencesRepository.MAX_FORECAST_TRANSPARENCY_DELTA_PCT,
-                                    onDecrease = {
-                                        onAdjustForecastTransparency(-UserPreferencesRepository.FORECAST_TRANSPARENCY_STEP_PCT)
-                                    },
-                                    onIncrease = {
-                                        onAdjustForecastTransparency(UserPreferencesRepository.FORECAST_TRANSPARENCY_STEP_PCT)
-                                    }
-                                )
-                            }
+                            TransparencySliderRow(
+                                currentPct = preferences.forecastTransparencyPct,
+                                defaultPct = UserPreferencesRepository.DEFAULT_FORECAST_TRANSPARENCY_PCT,
+                                onPctChange = onSetForecastTransparencyPct
+                            )
                             CompactSettingRow(label = "Font Size") {
                                 FontSizeStepper(
                                     currentSp = preferences.forecastFontSizeSp,
@@ -672,7 +689,17 @@ fun SettingsDialog(
                             }
                         }
 
-                        SettingsGroupCard(title = "FULL SCREEN · TEMPERATURE", hairline = hairline) {
+                        val isFsTempModified =
+                            abs(preferences.fullScreenTempFontSizeSp - UserPreferencesRepository.DEFAULT_FULL_SCREEN_TEMP_FONT_SP) > 0.05f ||
+                                preferences.fullScreenTempFontStyle != UserPreferencesRepository.DEFAULT_FULL_SCREEN_TEMP_FONT_STYLE ||
+                                (preferences.fullScreenTempTextColorArgb or 0xFF000000.toInt()) !=
+                                (DisplayTextColor.WHITE.argb or 0xFF000000.toInt())
+                        SettingsGroupCard(
+                            title = "FULL SCREEN · TEMPERATURE",
+                            hairline = hairline,
+                            isModified = isFsTempModified,
+                            onResetSection = onResetFullScreenTempSection
+                        ) {
                             CompactSettingRow(label = "Font Size") {
                                 FontSizeStepper(
                                     currentSp = preferences.fullScreenTempFontSizeSp,
@@ -706,7 +733,19 @@ fun SettingsDialog(
                             }
                         }
 
-                        SettingsGroupCard(title = "FULL SCREEN · TOP TIME & DATE", hairline = hairline) {
+                        val isFsTimeModified =
+                            preferences.fullScreenShowTimeDisplay != UserPreferencesRepository.DEFAULT_FULL_SCREEN_SHOW_TIME ||
+                                preferences.fullScreenDateDisplayPosition != UserPreferencesRepository.DEFAULT_FULL_SCREEN_DATE_POSITION ||
+                                abs(preferences.fullScreenTimeFontSizeSp - UserPreferencesRepository.DEFAULT_TIME_FONT_SP) > 0.05f ||
+                                preferences.fullScreenTimeFontStyle != DisplayFontStyle.DEFAULT ||
+                                (preferences.fullScreenTimeTextColorArgb or 0xFF000000.toInt()) !=
+                                (DisplayTextColor.WHITE.argb or 0xFF000000.toInt())
+                        SettingsGroupCard(
+                            title = "FULL SCREEN · TOP TIME & DATE",
+                            hairline = hairline,
+                            isModified = isFsTimeModified,
+                            onResetSection = onResetFullScreenTimeSection
+                        ) {
                             CompactSettingRow(label = "Show Time") {
                                 CompactSegmentedControl(
                                     options = listOf(
@@ -774,7 +813,16 @@ fun SettingsDialog(
                             accentColor = MaterialTheme.colorScheme.secondary
                         )
 
-                        SettingsGroupCard(title = "WIDGET · DETAILS BELOW TEMP", hairline = hairline) {
+                        val isWidgetDetailsModified =
+                            abs(preferences.widgetDetailsFontSizeSp - UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_FONT_SP) > 0.05f ||
+                                preferences.widgetDetailsBackingTone != BackingTone.DEFAULT ||
+                                preferences.widgetDetailsTransparencyPct != UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
+                        SettingsGroupCard(
+                            title = "WIDGET · DETAILS BELOW TEMP",
+                            hairline = hairline,
+                            isModified = isWidgetDetailsModified,
+                            onResetSection = onResetWidgetDetailsSection
+                        ) {
                             CompactSettingRow(label = "Font Size") {
                                 FontSizeStepper(
                                     currentSp = preferences.widgetDetailsFontSizeSp,
@@ -799,35 +847,23 @@ fun SettingsDialog(
                                     }
                                 )
                             }
-                            CompactSettingRow(label = "Transparency") {
-                                val detTrDelta = preferences.widgetDetailsTransparencyDeltaPct
-                                val isDefaultTone = preferences.widgetDetailsBackingTone == BackingTone.DEFAULT
-                                val detTrLabel = when {
-                                    isDefaultTone && detTrDelta >= 0 -> "Clear"
-                                    detTrDelta == 0 -> "Default"
-                                    detTrDelta > 0 -> "+${detTrDelta}%"
-                                    else -> "${detTrDelta}%"
-                                }
-                                val canIncDetailsTr = if (isDefaultTone) {
-                                    detTrDelta < 0
-                                } else {
-                                    detTrDelta < UserPreferencesRepository.MAX_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT
-                                }
-                                FontBoostStepper(
-                                    currentLabel = detTrLabel,
-                                    canDecrease = detTrDelta > UserPreferencesRepository.MIN_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT,
-                                    canIncrease = canIncDetailsTr,
-                                    onDecrease = {
-                                        onAdjustWidgetDetailsTransparency(-UserPreferencesRepository.WIDGET_DETAILS_TRANSPARENCY_STEP_PCT)
-                                    },
-                                    onIncrease = {
-                                        onAdjustWidgetDetailsTransparency(UserPreferencesRepository.WIDGET_DETAILS_TRANSPARENCY_STEP_PCT)
-                                    }
-                                )
-                            }
+                            TransparencySliderRow(
+                                currentPct = preferences.widgetDetailsTransparencyPct,
+                                defaultPct = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT,
+                                onPctChange = onSetWidgetDetailsTransparencyPct
+                            )
                         }
 
-                        SettingsGroupCard(title = "WIDGET · 10-DAY FORECAST SLIDER", hairline = hairline) {
+                        val isWidgetSliderModified =
+                            abs(preferences.widgetDataFontSizeSp - UserPreferencesRepository.DEFAULT_WIDGET_DATA_FONT_SP) > 0.05f ||
+                                preferences.widgetSliderBackingTone != UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_BACKING_TONE ||
+                                preferences.widgetSliderTransparencyPct != UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
+                        SettingsGroupCard(
+                            title = "WIDGET · 10-DAY FORECAST SLIDER",
+                            hairline = hairline,
+                            isModified = isWidgetSliderModified,
+                            onResetSection = onResetWidgetSliderSection
+                        ) {
                             CompactSettingRow(label = "Font Size") {
                                 FontSizeStepper(
                                     currentSp = preferences.widgetDataFontSizeSp,
@@ -852,28 +888,24 @@ fun SettingsDialog(
                                     }
                                 )
                             }
-                            CompactSettingRow(label = "Transparency") {
-                                val wTrDelta = preferences.widgetSliderTransparencyDeltaPct
-                                val wTrLabel = when {
-                                    wTrDelta == 0 -> "Default"
-                                    wTrDelta > 0 -> "+${wTrDelta}%"
-                                    else -> "${wTrDelta}%"
-                                }
-                                FontBoostStepper(
-                                    currentLabel = wTrLabel,
-                                    canDecrease = wTrDelta > UserPreferencesRepository.MIN_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT,
-                                    canIncrease = wTrDelta < UserPreferencesRepository.MAX_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT,
-                                    onDecrease = {
-                                        onAdjustWidgetSliderTransparency(-UserPreferencesRepository.WIDGET_SLIDER_TRANSPARENCY_STEP_PCT)
-                                    },
-                                    onIncrease = {
-                                        onAdjustWidgetSliderTransparency(UserPreferencesRepository.WIDGET_SLIDER_TRANSPARENCY_STEP_PCT)
-                                    }
-                                )
-                            }
+                            TransparencySliderRow(
+                                currentPct = preferences.widgetSliderTransparencyPct,
+                                defaultPct = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT,
+                                onPctChange = onSetWidgetSliderTransparencyPct
+                            )
                         }
 
-                        SettingsGroupCard(title = "WIDGET · TEMPERATURE", hairline = hairline) {
+                        val isWidgetTempModified =
+                            abs(preferences.widgetTempFontSizeSp - UserPreferencesRepository.DEFAULT_WIDGET_TEMP_FONT_SP) > 0.05f ||
+                                preferences.widgetTempFontStyle != UserPreferencesRepository.DEFAULT_WIDGET_TEMP_FONT_STYLE ||
+                                (preferences.widgetTempTextColorArgb or 0xFF000000.toInt()) !=
+                                (UserPreferencesRepository.DEFAULT_WIDGET_TEMP_COLOR_ARGB or 0xFF000000.toInt())
+                        SettingsGroupCard(
+                            title = "WIDGET · TEMPERATURE",
+                            hairline = hairline,
+                            isModified = isWidgetTempModified,
+                            onResetSection = onResetWidgetTempSection
+                        ) {
                             CompactSettingRow(label = "Font Size") {
                                 FontSizeStepper(
                                     currentSp = preferences.widgetTempFontSizeSp,
@@ -907,7 +939,20 @@ fun SettingsDialog(
                             }
                         }
 
-                        SettingsGroupCard(title = "WIDGET · TOP TIME & DATE", hairline = hairline) {
+                        val isWidgetTimeModified =
+                            preferences.widgetShowTimeDisplay != UserPreferencesRepository.DEFAULT_WIDGET_SHOW_TIME ||
+                                preferences.widgetDateDisplayPosition != UserPreferencesRepository.DEFAULT_WIDGET_DATE_POSITION ||
+                                abs(preferences.widgetTimeFontSizeSp - UserPreferencesRepository.DEFAULT_WIDGET_TIME_FONT_SP) > 0.05f ||
+                                preferences.widgetTimeFontStyle != UserPreferencesRepository.DEFAULT_WIDGET_TIME_FONT_STYLE ||
+                                (preferences.widgetTimeTextColorArgb or 0xFF000000.toInt()) !=
+                                (UserPreferencesRepository.DEFAULT_WIDGET_TIME_COLOR_ARGB or 0xFF000000.toInt()) ||
+                                preferences.widgetTimeTransparencyPct != UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT
+                        SettingsGroupCard(
+                            title = "WIDGET · TOP TIME & DATE",
+                            hairline = hairline,
+                            isModified = isWidgetTimeModified,
+                            onResetSection = onResetWidgetTimeSection
+                        ) {
                             CompactSettingRow(label = "Show Time") {
                                 CompactSegmentedControl(
                                     options = listOf(
@@ -960,6 +1005,11 @@ fun SettingsDialog(
                                             onColorSelected = onWidgetTimeTextColorSelect
                                         )
                                     }
+                                    TransparencySliderRow(
+                                        currentPct = preferences.widgetTimeTransparencyPct,
+                                        defaultPct = UserPreferencesRepository.DEFAULT_WIDGET_TIME_TRANSPARENCY_PCT,
+                                        onPctChange = onSetWidgetTimeTransparencyPct
+                                    )
                                 }
                             }
                         }
@@ -1210,9 +1260,12 @@ private fun SettingsDisplaySectionBanner(
 private fun SettingsGroupCard(
     title: String,
     hairline: Color,
+    isModified: Boolean = false,
+    onResetSection: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(12.dp)
+    val resetPillShape = RoundedCornerShape(6.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1221,14 +1274,201 @@ private fun SettingsGroupCard(
             .border(0.75.dp, hairline, shape)
             .padding(horizontal = 11.dp, vertical = 6.dp)
     ) {
-        SingleLineText(
-            text = title,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(bottom = 2.dp)
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SingleLineText(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            )
+            if (onResetSection != null) {
+                val resetBg = if (isModified) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                } else {
+                    MaterialTheme.colorScheme.surface.copy(alpha = 0.50f)
+                }
+                val resetBorder = if (isModified) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                }
+                val resetTint = if (isModified) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 21.dp)
+                        .clip(resetPillShape)
+                        .background(resetBg)
+                        .border(width = 0.75.dp, color = resetBorder, shape = resetPillShape)
+                        .clickable(onClick = onResetSection)
+                        .padding(horizontal = 6.5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.RestartAlt,
+                        contentDescription = "Reset $title to defaults",
+                        tint = resetTint,
+                        modifier = Modifier.size(11.5.dp)
+                    )
+                    SingleLineText(
+                        text = "Reset",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        fontWeight = if (isModified) FontWeight.Bold else FontWeight.SemiBold,
+                        color = resetTint
+                    )
+                }
+            }
+        }
         content()
+    }
+}
+
+@Composable
+private fun TransparencySliderRow(
+    currentPct: Int,
+    defaultPct: Int,
+    onPctChange: (Int) -> Unit
+) {
+    val clampedCurrent = currentPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    val clampedDefault = defaultPct.safeClamp(
+        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+    )
+    var sliderFloat by remember { mutableFloatStateOf(clampedCurrent.toFloat()) }
+    LaunchedEffect(clampedCurrent) {
+        sliderFloat = clampedCurrent.toFloat()
+    }
+    val shownPct = sliderFloat.roundToInt().safeClamp(0, 100)
+    val isModified = shownPct != clampedDefault
+    val resetBtnShape = RoundedCornerShape(7.dp)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 1.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AutoFitSingleLineText(
+                text = "Transparency",
+                color = MaterialTheme.colorScheme.onSurface,
+                maxFontSize = 13.sp,
+                minFontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
+            SingleLineText(
+                text = if (shownPct == clampedDefault) "${shownPct}% · Default" else "${shownPct}%",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isModified) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                textAlign = TextAlign.End
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 30.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SingleLineText(
+                text = "0%",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Slider(
+                value = sliderFloat,
+                onValueChange = { raw ->
+                    val rounded = raw.roundToInt().safeClamp(
+                        UserPreferencesRepository.MIN_TRANSPARENCY_PCT,
+                        UserPreferencesRepository.MAX_TRANSPARENCY_PCT
+                    )
+                    sliderFloat = rounded.toFloat()
+                    if (rounded != clampedCurrent) {
+                        onPctChange(rounded)
+                    }
+                },
+                valueRange = 0f..100f,
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            SingleLineText(
+                text = "100%",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(resetBtnShape)
+                    .background(
+                        if (isModified) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                        } else {
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
+                        }
+                    )
+                    .border(
+                        width = 0.8.dp,
+                        color = if (isModified) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        },
+                        shape = resetBtnShape
+                    )
+                    .clickable {
+                        sliderFloat = clampedDefault.toFloat()
+                        onPctChange(clampedDefault)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RestartAlt,
+                    contentDescription = "Reset transparency to default (${clampedDefault}%)",
+                    tint = if (isModified) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
     }
 }
 

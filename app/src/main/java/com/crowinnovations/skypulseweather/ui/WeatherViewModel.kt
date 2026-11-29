@@ -74,6 +74,15 @@ class WeatherViewModel @Inject constructor(
 
     private val transientState = MutableStateFlow(TransientUiState())
     private var debounceSearchJob: Job? = null
+    private var widgetNotifyDebounceJob: Job? = null
+
+    private fun notifyWidgetsDebounced(delayMs: Long = 80L) {
+        widgetNotifyDebounceJob?.cancel()
+        widgetNotifyDebounceJob = viewModelScope.launch {
+            delay(delayMs)
+            repository.notifyWidgetsChanged()
+        }
+    }
 
     val uiState: StateFlow<WeatherUiState> = combine(
         repository.locationsFlow,
@@ -364,9 +373,9 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
-    fun adjustForecastTransparencyDelta(deltaPct: Int) {
+    fun setForecastTransparencyPct(pct: Int) {
         viewModelScope.launch {
-            prefsRepository.adjustForecastTransparencyDelta(deltaPct)
+            prefsRepository.setForecastTransparencyPct(pct)
         }
     }
 
@@ -418,6 +427,13 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
+    fun setWidgetTimeTransparencyPct(pct: Int) {
+        viewModelScope.launch {
+            prefsRepository.setWidgetTimeTransparencyPct(pct)
+            notifyWidgetsDebounced()
+        }
+    }
+
     fun adjustWidgetTempFontSize(deltaSp: Float) {
         viewModelScope.launch {
             prefsRepository.adjustWidgetTempFontSize(deltaSp)
@@ -446,10 +462,10 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
-    fun adjustWidgetDetailsTransparencyDelta(deltaPct: Int) {
+    fun setWidgetDetailsTransparencyPct(pct: Int) {
         viewModelScope.launch {
-            prefsRepository.adjustWidgetDetailsTransparencyDelta(deltaPct)
-            repository.notifyWidgetsChanged()
+            prefsRepository.setWidgetDetailsTransparencyPct(pct)
+            notifyWidgetsDebounced()
         }
     }
 
@@ -467,16 +483,73 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
-    fun adjustWidgetSliderTransparencyDelta(deltaPct: Int) {
+    fun setWidgetSliderTransparencyPct(pct: Int) {
         viewModelScope.launch {
-            prefsRepository.adjustWidgetSliderTransparencyDelta(deltaPct)
-            repository.notifyWidgetsChanged()
+            prefsRepository.setWidgetSliderTransparencyPct(pct)
+            notifyWidgetsDebounced()
         }
     }
 
     fun setWidgetSliderBackingTone(tone: com.crowinnovations.skypulseweather.domain.BackingTone) {
         viewModelScope.launch {
             prefsRepository.setWidgetSliderBackingTone(tone)
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    // Per-Section Reset-to-Default handlers
+    fun resetGeneralUnitsSection() {
+        viewModelScope.launch {
+            prefsRepository.resetGeneralUnitsSection()
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    fun resetFullScreenForecastThemeSection() {
+        viewModelScope.launch {
+            prefsRepository.resetFullScreenForecastThemeSection()
+        }
+    }
+
+    fun resetFullScreenTempSection() {
+        viewModelScope.launch {
+            prefsRepository.resetFullScreenTempSection()
+        }
+    }
+
+    fun resetFullScreenTimeSection() {
+        viewModelScope.launch {
+            prefsRepository.resetFullScreenTimeSection()
+        }
+    }
+
+    fun resetWidgetDetailsSection() {
+        widgetNotifyDebounceJob?.cancel()
+        viewModelScope.launch {
+            prefsRepository.resetWidgetDetailsSection()
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    fun resetWidgetSliderSection() {
+        widgetNotifyDebounceJob?.cancel()
+        viewModelScope.launch {
+            prefsRepository.resetWidgetSliderSection()
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    fun resetWidgetTempSection() {
+        viewModelScope.launch {
+            prefsRepository.resetWidgetTempSection()
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    fun resetWidgetTimeSection() {
+        widgetNotifyDebounceJob?.cancel()
+        viewModelScope.launch {
+            prefsRepository.resetWidgetTimeSection()
             repository.notifyWidgetsChanged()
         }
     }

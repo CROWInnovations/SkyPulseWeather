@@ -24,8 +24,8 @@ android {
         applicationId = "com.crowinnovations.skypulseweather"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "2.0.3"
+        versionCode = 24
+        versionName = "2.0.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
