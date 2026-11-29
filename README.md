@@ -10,8 +10,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-38BDF8?logo=android&logoColor=white" alt="Android 8.0+" />
-  <img src="https://img.shields.io/badge/Version-1.4.0-3B82F6" alt="Version 1.4.0" />
-  <a href="https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v1.4.0.apk"><img src="https://img.shields.io/badge/Download-Android%20APK%20(v1.4.0)-10B981?logo=android&logoColor=white" alt="Download Android APK v1.4.0" /></a>
+  <img src="https://img.shields.io/badge/Version-2.0.0-3B82F6" alt="Version 2.0.0" />
+  <a href="https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.0.apk"><img src="https://img.shields.io/badge/Download-Android%20APK%20(v2.0.0)-10B981?logo=android&logoColor=white" alt="Download Android APK v2.0.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-22C55E" alt="Apache 2.0 License" /></a>
   <a href="https://crowinnovations.com/apps/"><img src="https://img.shields.io/badge/Built%20By-CROW%20Innovations-F59E0B" alt="CROW Innovations" /></a>
 </p>
@@ -22,7 +22,7 @@
 
 ### Direct Android Installation (APK)
 
-- **Latest Signed Release APK (`v1.4.0`)**: [**Download `SkyPulseWeather-v1.4.0.apk`**](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v1.4.0.apk) *(or view [GitHub Releases](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest))*
+- **Latest Signed Release APK (`v2.0.0`)**: [**Download `SkyPulseWeather-v2.0.0.apk`**](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest/download/SkyPulseWeather-v2.0.0.apk) *(or view [GitHub Releases](https://github.com/CROWInnovations/SkyPulseWeather/releases/latest))*
 - Signed with the production release key (`com.crowinnovations.skypulseweather`, `Android 8.0+ / API 26–36`), allowing clean manual installation and seamless in-place updates alongside future releases.
 
 ---
@@ -33,9 +33,9 @@
 | :---: | :---: | :---: |
 | <img src="./docs/images/washington_dc_widget.png" alt="Washington DC 10-Day Swipeable Home Screen Widget" width="255" /> | <img src="./docs/images/washington_dc_fullscreen.png" alt="Washington DC Full Screen Forecast" width="255" /> | <img src="./docs/images/washington_dc_radar.png" alt="Washington DC Live Animated Radar and Cloud Map" width="255" /> |
 
-| `v1.4.0` Full-Screen Display Settings | `v1.4.0` Widget Display Settings | Widescreen / Landscape View |
+| `v2.0.0` Full-Screen Display Settings | `v2.0.0` Widget Display Settings | Widescreen / Landscape View |
 | :---: | :---: | :---: |
-| <img src="./docs/images/washington_dc_settings.png" alt="SkyPulse Weather v1.4.0 Full Screen Display Settings" width="245" /> | <img src="./docs/images/washington_dc_widget_settings.png" alt="SkyPulse Weather v1.4.0 Widget Display Settings" width="245" /> | <img src="./docs/images/washington_dc_landscape.png" alt="Washington DC Landscape Forecast" width="380" /> |
+| <img src="./docs/images/washington_dc_settings.png" alt="SkyPulse Weather v2.0.0 Full Screen Display Settings" width="245" /> | <img src="./docs/images/washington_dc_widget_settings.png" alt="SkyPulse Weather v2.0.0 Widget Display Settings" width="245" /> | <img src="./docs/images/washington_dc_landscape.png" alt="Washington DC Landscape Forecast" width="380" /> |
 
 ---
 
@@ -69,6 +69,8 @@ Requires **JDK 17** and the **Android SDK (`compileSdk 36`, `minSdk 26`)**:
 ```bash
 ./gradlew testDebugUnitTest assembleRelease bundleRelease
 ```
+
+- **Architecture & Widget Touch Specification**: [docs/ARCHITECTURE_AND_WIDGET_SPEC.md](./docs/ARCHITECTURE_AND_WIDGET_SPEC.md)
 
 ---
 

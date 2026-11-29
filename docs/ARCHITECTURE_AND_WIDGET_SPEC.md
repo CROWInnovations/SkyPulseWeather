@@ -1,0 +1,99 @@
+# SkyPulse Weather v2.0.0 — Architecture & Widget Touch Specification
+
+This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.0` (`versionCode = 16`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
+
+---
+
+## 1. Non-Negotiable Home-Screen Widget Touch Architecture (`4×2`, `5×2`, `5×3`)
+
+Expanded widgets (`4×2`, `5×2`, `5×3`) must simultaneously satisfy **both** user interactions on Samsung One UI (`HoneySpace`) and stock Android launchers (`Launcher3` / `Pixel Launcher`):
+
+1. **Tapping anywhere on the upper section of the widget** (top clock/date, city/state, temperature, moon/sun sky area, H/L, feels-like, humidity, wind, UV) **MUST open `MainActivity`** so the user can view the full-screen forecast and open **Settings** (with the `↻` icon triggering `ACTION_REFRESH_WIDGET`).
+2. **Swiping left/right with a finger on the bottom 10-day forecast slider** **MUST smoothly scroll the 10-day strip** without opening `MainActivity`, without opening a widget Settings/Reconfigure screen, and without triggering Samsung One UI's `QuickOptionPopup` context menu.
+
+### 1.1 Exact Structural Layout (`WeatherGlanceWidget.kt`)
+
+Inside `ExpandedTenDayCard`, the widget is structured as an **unclickable** outer root `Box` -> `Column`, containing **two sibling zones**:
+
+```text
+Root Box (NO .clickable — background sky Image only)
+ └── Outer Column (fillMaxSize, NO .clickable)
+      ├── ZONE 1: Upper Weather Stage Column
+      │    └── GlanceModifier.fillMaxWidth().defaultWeight().padding(horizontal = 10.dp)
+      │        .clickable(actionStartActivity(launchIntent))   <-- REQUIRED! Opens MainActivity & Settings
+      │         ├── Optional Top Clock & Date (AndroidRemoteViews)
+      │         ├── City/State + Refresh ("↻" -> ACTION_REFRESH_WIDGET)
+      │         └── Temperature, Moon/Sky Stage, H/L, Feels Like, Humidity, Wind, UV
+      │
+      └── ZONE 2: Bottom 10-Day Forecast Slider Strip (Sibling BELOW Zone 1)
+           └── Column (fillMaxWidth, NO .clickable!)
+                ├── Optional subtle divider + backing Box
+                └── AndroidRemoteViews(swipeTenDayStripRv)     <-- Isolated 10-day ListView
+```
+
+> [!CAUTION]
+> **NEVER** add `.clickable(...)` to the outer `Box` or outer `Column` (doing so intercepts touches over the 10-day slider and launches `MainActivity`), and **NEVER** remove `.clickable(actionStartActivity(launchIntent))` from **Zone 1** (doing so locks users out of tapping the upper widget to open the full-screen app and Settings).
+
+---
+
+### 1.2 Exact Samsung One UI 7 (`HoneySpace`) Touch-Slop Physics & Why `SWIPE_LIST_SCALE = 1.0f` Is Mandatory
+
+On high-density Samsung One UI 7 devices (e.g., Galaxy S25 series at `450 dpi`, `120Hz` / `8ms` touch cadence), `com.sec.android.app.launcher` (`HoneySpace`) enforces **two different touch-slop thresholds** simultaneously when a finger touches an `AppWidgetHostView`:
+
+1. **`HoneySpace.LongPressTouchController` (`QuickOptionPopup` / Widget Settings Menu)**:
+   - Starts a `387ms` long-press coroutine on `ACTION_DOWN`.
+   - Cancels that timer inside `HomeView.onInterceptTouchEvent(ACTION_MOVE)` **only when** horizontal/vertical movement reaches standard `ViewConfiguration.scaledTouchSlop` (**`23px`** at `450 dpi`), or on `ACTION_UP` if interception was not disallowed.
+2. **`HoneySpace.WorkspaceFastRecyclerView` (Home-Screen Page Flipping)**:
+   - Sets **`useLongTouchSlop = true`** (`1.5 × scaledTouchSlop` = **`34.5px` / `35px`**) whenever the touch originates inside an `AppWidgetHostView`.
+
+#### Why ANY `< 1.0x` Downscaling (`0.025x`, `0.25x`, `0.5x`) Fails on One UI 7:
+- Scaling `<ListView>` by `< 1.0f` divides its effective screen-space touch slop (`23px × scale` -> `0.6px`, `5.7px`, or `11.5px`).
+- As soon as the user's finger moves `6px–12px` (`< 23px`), `<ListView>` detects scroll and calls `parent.requestDisallowInterceptTouchEvent(true)`, setting `FLAG_DISALLOW_INTERCEPT` on `HomeView`.
+- Once `FLAG_DISALLOW_INTERCEPT` is set, Android `ViewGroup.dispatchTouchEvent` **completely skips** `HomeView.onInterceptTouchEvent` for all subsequent `ACTION_MOVE` and `ACTION_UP` events!
+- Because `HomeView.onInterceptTouchEvent` never sees `diffX >= 23px` or `ACTION_UP`, `LongPressTouchController`'s `387ms` coroutine timer **never cancels**, popping up the One UI widget settings menu right after the slider scrolls!
+
+#### Why True `1.0x` (`SWIPE_LIST_SCALE = 1.0f`) Works Every Time:
+- With `SWIPE_LIST_SCALE = 1.0f` (no `scaleX` / `scaleY` in `widget_ten_day_strip.xml`), `<ListView>`'s touch slop is the native **`23px`**.
+- During a finger drag across the 10-day slider:
+  - For `0px .. 22px`: `FLAG_DISALLOW_INTERCEPT` is `false`, so `HomeView.onInterceptTouchEvent` receives every `ACTION_MOVE`.
+  - At **`23px`**: `LongPressTouchController` sees `diffX >= 23px` and **immediately cancels** the `QuickOptionPopup` / widget settings timer, AND `<ListView>` hits its `23px` touch slop and calls `requestDisallowInterceptTouchEvent(true)` **inside the `[23px, 35px)` window**—before `WorkspaceFastRecyclerView` reaches `35px` (`useLongTouchSlop`) to flip home-screen pages!
+
+---
+
+### 1.3 Required 4-Part Slider Isolation Checklist
+
+All four components below must remain intact together:
+
+1. **No Widget Reconfigure Activity (`AndroidManifest.xml` & `res/xml/weather_widget_*_info.xml`)**:
+   - Do **not** register `WidgetConfigActivity` / `android.appwidget.action.APPWIDGET_CONFIGURE` in `AndroidManifest.xml`.
+   - Do **not** set `android:configure` or `android:widgetFeatures="reconfigurable"` in any `res/xml/weather_widget_*_info.xml` provider file.
+2. **True `1.0x` Unscaled Rotated `<ListView>` (`res/layout/widget_ten_day_strip.xml` & `WeatherGlanceWidget.kt`)**:
+   - `SWIPE_LIST_SCALE = 1.0f` in `WeatherGlanceWidget.kt`.
+   - `<ListView android:id="@+id/widget_ten_day_list">` uses `android:rotation="270"` with **no `android:scaleX` or `android:scaleY` attributes**, `android:longClickable="false"`, `android:overScrollMode="never"`, and `android:scrollbars="none"`.
+   - `RemoteViews.setViewLayoutWidth` / `setViewLayoutHeight` size the pre-rotation `<ListView>` directly to `heightDp` × `widthDp` (`1:1` dp).
+3. **Dedicated No-Op `PendingIntentTemplate` Receiver (`NoopSliderBroadcastReceiver`)**:
+   - Registered in `AndroidManifest.xml` as `<receiver android:name=".widget.NoopSliderBroadcastReceiver" android:exported="false">` handling `com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP`.
+   - Bound to the `<ListView>` via `rootRv.setPendingIntentTemplate(R.id.widget_ten_day_list, noopTemplatePi)` (`FLAG_UPDATE_CURRENT or FLAG_MUTABLE`).
+4. **Per-Item `FillInIntent` (`res/layout/widget_ten_day_item.xml` & `WeatherGlanceWidget.kt`)**:
+   - `day_item_root` has `android:rotation="90"`, `android:clickable="true"`, `android:longClickable="false"`.
+   - Each item binds `setOnClickFillInIntent(R.id.day_item_root, fillIn)` with `EXTRA_NOOP_DAY_INDEX` so accidental taps on individual day columns are absorbed silently by `NoopSliderBroadcastReceiver` without bubbling up or launching Settings.
+
+---
+
+## 2. True `1:1` Typography & Responsive Layout Invariants
+
+1. **Direct `1:1` `sp` Font Mapping (`WeatherGlanceWidget.kt` & `WeatherScreen.kt`)**:
+   - User-selected font sizes (`0.5sp` increments) map directly to physical `sp` (`prefs.widgetDetailsFontSizeSp` -> `detailsSp`; `prefs.widgetSliderFontSizeSp` -> `hiLoSp` & `(sliderSp - 0.5f)` date label).
+   - Layout allocation reference constants (`WIDGET_SLIDER_LAYOUT_REF_SP = 12.0f`, `WIDGET_DETAILS_LAYOUT_REF_SP = 13.0f`, `WIDGET_TEMP_MINI_REF_SP = 46.0f`) remain strictly decoupled from `UserPreferencesRepository` default values so changing default preferences never shifts physical font rendering.
+2. **Single-Line Non-Wrapping Headers & Safe Range Clamping**:
+   - Every header, status row, and radar pill enforces `maxLines = 1`, `softWrap = false`, and `TextOverflow.Ellipsis` with constrained `Modifier.weight(1f)` flex groups.
+   - Dynamic layout ranges always guard `maxVal >= minVal` (`safeClamp(minVal, maxVal)`) so narrow widgets or landscape viewports never throw `IllegalArgumentException`.
+
+---
+
+## 3. Live Radar, Moving Clouds & Severe Weather Pipeline
+
+- **Entry Point**: Top header bar Radar icon in `ui/WeatherScreen.kt` opens `ui/components/WeatherRadarMapScreen.kt` centered on the active location (`City, State` or `ZIP`).
+- **Base Maps (`RadarTileLoader`)**: Non-cancelling `SupervisorJob + Dispatchers.IO` tile loader with memory `LruCache` + disk cache serving keyless ArcGIS `World_Imagery` + single-zoom (`fallbackParentLookup = false`) `World_Boundaries_and_Places` labels for **Satellite** mode and `World_Street_Map` for **Street Map** mode.
+- **Weather Layers (`data/remote/RadarMapRepository.kt`)**:
+  - `-2h` through `LIVE NOW` to `+12h` timeline combining volumetric GOES IR clouds, quality-controlled NOAA MRMS (`q2-hsr`) / NEXRAD / HRRR contoured precipitation & winter-precip radar (with `< 12 dBZ` clear-air clutter stripping and despeckling), live NOAA/NWS alert polygons, NOAA NHC tropical cyclones, and Open-Meteo regional rain/snow accumulation badges.

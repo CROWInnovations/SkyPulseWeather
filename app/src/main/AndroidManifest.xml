@@ -55,14 +55,14 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".widget.WidgetConfigActivity"
-            android:exported="true"
-            android:theme="@style/Theme.WeatherApp">
+        <!-- Dedicated no-op receiver for 10-day widget slider PendingIntentTemplate + FillInIntent -->
+        <receiver
+            android:name=".widget.NoopSliderBroadcastReceiver"
+            android:exported="false">
             <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+                <action android:name="com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP" />
             </intent-filter>
-        </activity>
+        </receiver>
 
         <!-- 5x3 Expanded Full & 10-Day Forecast Widget -->
         <receiver
@@ -76,7 +76,6 @@
             <intent-filter>
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_REFRESH_WIDGET" />
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST" />
-                <action android:name="com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP" />
                 <data android:scheme="skypulse" />
             </intent-filter>
             <meta-data
@@ -96,7 +95,6 @@
             <intent-filter>
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_REFRESH_WIDGET" />
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST" />
-                <action android:name="com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP" />
                 <data android:scheme="skypulse" />
             </intent-filter>
             <meta-data
@@ -116,7 +114,6 @@
             <intent-filter>
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_REFRESH_WIDGET" />
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST" />
-                <action android:name="com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP" />
                 <data android:scheme="skypulse" />
             </intent-filter>
             <meta-data

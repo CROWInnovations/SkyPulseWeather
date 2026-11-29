@@ -603,7 +603,7 @@ private fun buildStyledTopClockRemoteViews(
     }
 }
 
-private const val SWIPE_LIST_SCALE = 0.5f
+private const val SWIPE_LIST_SCALE = 1.0f
 internal const val WIDGET_SLIDER_LAYOUT_REF_SP = 12.0f
 internal const val WIDGET_DETAILS_LAYOUT_REF_SP = 13.0f
 internal const val WIDGET_TEMP_MINI_REF_SP = 46.0f
@@ -867,7 +867,6 @@ private fun attachSwipeableTenDayAdapterToRoot(
             setTextColor(R.id.day_item_hilo, primaryTextArgb)
 
             val fillIn = Intent().apply {
-                data = Uri.parse("skypulse://widget/noop_day/$idx")
                 putExtra(WeatherWidgetPublisher.EXTRA_NOOP_DAY_INDEX, idx)
             }
             setOnClickFillInIntent(R.id.day_item_root, fillIn)
@@ -875,9 +874,8 @@ private fun attachSwipeableTenDayAdapterToRoot(
         builder.addItem(idx.toLong(), itemRv)
     }
 
-    val noopTemplateIntent = Intent(context, WeatherGlanceReceiver::class.java).apply {
+    val noopTemplateIntent = Intent(context, NoopSliderBroadcastReceiver::class.java).apply {
         action = WeatherWidgetPublisher.ACTION_NOOP_SLIDER_TAP
-        data = Uri.parse("skypulse://widget/noop_slider")
     }
     val noopFlags = PendingIntent.FLAG_UPDATE_CURRENT or
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)

@@ -8,12 +8,14 @@
     android:clipToPadding="false"
     android:longClickable="false">
 
-    <!-- Clean 0.5x isotropic scale halves ListView touch slop (~4dp) while keeping layout bounds
-         well inside GPU layer limits so ListView claims horizontal touches cleanly on One UI. -->
+    <!-- True 1.0x unscaled ListView (touchSlop = 23px on S25): allows ACTION_MOVE to reach 23px so
+         Samsung One UI HoneySpace.LongPressTouchController cancels QuickOptionPopup BEFORE ListView
+         calls requestDisallowInterceptTouchEvent(true), while beating HoneySpace's 35px
+         useLongTouchSlop page-scroll threshold. Paired with PendingIntentTemplate + FillInIntent. -->
     <ListView
         android:id="@+id/widget_ten_day_list"
-        android:layout_width="136dp"
-        android:layout_height="720dp"
+        android:layout_width="68dp"
+        android:layout_height="360dp"
         android:layout_gravity="center"
         android:cacheColorHint="@android:color/transparent"
         android:clipToPadding="false"
@@ -26,8 +28,6 @@
         android:longClickable="false"
         android:overScrollMode="never"
         android:rotation="270"
-        android:scaleX="0.5"
-        android:scaleY="0.5"
         android:scrollbars="none" />
 
 </FrameLayout>

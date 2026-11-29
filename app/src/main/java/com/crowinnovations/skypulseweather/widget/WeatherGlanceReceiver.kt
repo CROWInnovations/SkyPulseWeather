@@ -2,6 +2,7 @@ package com.crowinnovations.skypulseweather.widget
 
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -13,6 +14,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+/**
+ * Dedicated lightweight no-op BroadcastReceiver for the 10-day widget `<ListView>`
+ * `PendingIntentTemplate` + per-item `FillInIntent` so list items claim touch gestures cleanly
+ * across all widget receiver sizes without launching Settings or MainActivity.
+ */
+class NoopSliderBroadcastReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        // Intentional no-op
+    }
+}
+
 abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
 
     private val receiverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -20,7 +32,6 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         if (action == WeatherWidgetPublisher.ACTION_NOOP_SLIDER_TAP) {
-            // Intentional no-op: absorbs slider item taps cleanly so swiping/tapping the 10-day strip never opens Settings or MainActivity
             return
         }
         if (action == WeatherWidgetPublisher.ACTION_REFRESH_WIDGET) {
