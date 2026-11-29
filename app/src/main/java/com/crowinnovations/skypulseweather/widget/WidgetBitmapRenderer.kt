@@ -19,10 +19,11 @@ import android.text.TextPaint
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
+import com.crowinnovations.skypulseweather.domain.SolarPhase
 import com.crowinnovations.skypulseweather.domain.WeatherCondition
 import com.crowinnovations.skypulseweather.domain.safeClamp
 import com.crowinnovations.skypulseweather.ui.components.LunarBitmapRenderer
-import com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer
+import com.crowinnovations.skypulseweather.ui.components.SolarSkyRenderer
 import com.crowinnovations.skypulseweather.ui.components.sceneDrawableFor
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -270,39 +271,6 @@ object WidgetBitmapRenderer {
         return wPx to hPx
     }
 
-    /**
-     * Computes `(sunX, sunY, sunR)` in widget coordinates `(w, h)` so the 3D Molten Sun sits cleanly
-     * in the open right-hand sky stage strictly below any top Time display and refresh icon, and
-     * strictly above the 10-day forecast bar.
-     */
-    fun computeSunStageGeometry(
-        w: Float,
-        h: Float,
-        topReservedFraction: Float = 0f,
-        maxStageBottomFraction: Float = 0.64f,
-        uvCurve: Float = 0.2f
-    ): Triple<Float, Float, Float> {
-        val safeW = w.coerceAtLeast(52f)
-        val safeH = h.coerceAtLeast(52f)
-        val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
-        val safeBotFrac = maxStageBottomFraction.safeClamp(safeTopFrac + 0.18f, 0.76f)
-        val bandH = (safeH * (safeBotFrac - safeTopFrac)).coerceAtLeast(22f)
-
-        val maxAllowedDia = min(safeW * 0.36f, bandH * 0.84f)
-        val minDia = min(32f, maxAllowedDia).coerceAtLeast(18f)
-        val targetDia = (min(safeW * 0.31f, safeH * (0.35f + 0.03f * uvCurve)))
-            .safeClamp(minDia, maxAllowedDia.coerceAtLeast(minDia))
-        val sunR = targetDia * 0.5f
-
-        val sunX = (safeW * 0.755f)
-            .safeClamp(sunR + 4f, (safeW - sunR - safeW * 0.04f).coerceAtLeast(sunR + 4f))
-        val refreshClearance = safeH * (if (safeTopFrac > 0f) 0.045f else 0.085f)
-        val minSunY = safeH * safeTopFrac + sunR + refreshClearance
-        val maxSunY = (safeH * safeBotFrac - sunR * 0.92f).coerceAtLeast(minSunY)
-        val sunY = (minSunY + (maxSunY - minSunY) * 0.28f).safeClamp(sunR + 2f, maxSunY)
-        return Triple(sunX, sunY, sunR)
-    }
-
     fun renderWidgetSceneBackdrop(
         context: Context,
         condition: WeatherCondition,
@@ -310,11 +278,15 @@ object WidgetBitmapRenderer {
         cloudCoverPercent: Int,
         hasTornadoWarning: Boolean,
         moonPhase: MoonPhaseInfo = LunarPhaseCalculator.calculate(),
-        uvIndex: Double = 3.0,
+        dayProgress: Float = 0.5f,
+        solarElevation: Float = 1.0f,
+        solarPhase: SolarPhase = if (isDay) SolarPhase.DAY else SolarPhase.NIGHT,
+        twilightIntensity: Float = 0f,
         widthPx: Int = 408,
         heightPx: Int = 320,
         topReservedFraction: Float = 0f,
         maxMoonBottomFraction: Float = 0.64f,
+        horizonFraction: Float = 0.68f,
         suppressStaticRainStreaks: Boolean = false
     ): Bitmap {
         val safeW = widthPx.safeClamp(144, 500)
@@ -337,60 +309,98 @@ object WidgetBitmapRenderer {
             condition == WeatherCondition.DRIZZLE ||
             condition == WeatherCondition.THUNDERSTORM
 
-        // 1. Decode matching photorealistic 3D sky scene (tornado strictly ONLY when hasTornadoWarning == true)
-        val drawableRes = sceneDrawableFor(
-            condition = condition,
-            isDay = isDay,
-            hasTornadoWarning = hasTornadoWarning,
-            cloudCoverPercent = safeClouds
-        )
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = 2
-            inPreferredConfig = Bitmap.Config.RGB_565
-        }
-        val rawPhoto = runCatching {
-            BitmapFactory.decodeResource(context.resources, drawableRes, opts)
-        }.getOrNull()
-
-        val isFullSunny = isDay && condition == WeatherCondition.CLEAR_DAY && !hasTornadoWarning
+        val isSolarArcDay = isDay && !hasTornadoWarning &&
+            (condition == WeatherCondition.CLEAR_DAY || condition == WeatherCondition.PARTLY_CLOUDY_DAY)
         val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
-        val (sunnyXNorm, sunnyYNorm, sunnyCyNorm) = computeSunnyCropAndSunCenter(w, h, safeTopFrac)
+        val solarSunScale = if (condition == WeatherCondition.CLEAR_DAY) 1.0f else 0.94f
+        val solarArcPos = if (isSolarArcDay) {
+            SolarSkyRenderer.computeSolarArcPosition(
+                w = w,
+                h = h,
+                dayProgress = dayProgress,
+                solarElevation = solarElevation,
+                topReservedFraction = safeTopFrac,
+                horizonFraction = horizonFraction
+            )
+        } else {
+            null
+        }
 
-        if (rawPhoto != null) {
-            val srcRatio = rawPhoto.width.toFloat() / rawPhoto.height.coerceAtLeast(1).toFloat()
-            val dstRatio = w / h
-            val srcRect = if (srcRatio > dstRatio) {
-                val cw = (rawPhoto.height * dstRatio).roundToInt()
-                val cx = ((rawPhoto.width - cw) / 2).coerceAtLeast(0)
-                Rect(cx, 0, (cx + cw).coerceAtMost(rawPhoto.width), rawPhoto.height)
-            } else {
-                val ch = (rawPhoto.width / dstRatio).roundToInt()
-                val cy = if (isFullSunny) {
-                    (rawPhoto.height * sunnyCyNorm).roundToInt()
-                        .safeClamp(0, (rawPhoto.height - ch).coerceAtLeast(0))
+        if (solarArcPos != null) {
+            // Dynamic daytime sky gradient + dawn/dusk horizon dome matching Full Screen
+            SolarSkyRenderer.drawDaylightSkyBackdrop(
+                canvas = canvas,
+                w = w,
+                h = h,
+                dayProgress = dayProgress,
+                solarElevation = solarElevation,
+                pos = solarArcPos,
+                sunIntensityScale = solarSunScale
+            )
+        } else {
+            // 1. Decode matching photorealistic 3D sky scene (tornado strictly ONLY when hasTornadoWarning == true)
+            val drawableRes = sceneDrawableFor(
+                condition = condition,
+                isDay = isDay,
+                hasTornadoWarning = hasTornadoWarning,
+                cloudCoverPercent = safeClouds
+            )
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = 2
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val rawPhoto = runCatching {
+                BitmapFactory.decodeResource(context.resources, drawableRes, opts)
+            }.getOrNull()
+
+            if (rawPhoto != null) {
+                val srcRatio = rawPhoto.width.toFloat() / rawPhoto.height.coerceAtLeast(1).toFloat()
+                val dstRatio = w / h
+                val srcRect = if (srcRatio > dstRatio) {
+                    val cw = (rawPhoto.height * dstRatio).roundToInt()
+                    val cx = ((rawPhoto.width - cw) / 2).coerceAtLeast(0)
+                    Rect(cx, 0, (cx + cw).coerceAtMost(rawPhoto.width), rawPhoto.height)
                 } else {
-                    val yAnchor = if (isDay && condition == WeatherCondition.PARTLY_CLOUDY_DAY) {
-                        0.08f
-                    } else {
-                        0.20f
-                    }
-                    ((rawPhoto.height - ch) * yAnchor).roundToInt().coerceAtLeast(0)
+                    val ch = (rawPhoto.width / dstRatio).roundToInt()
+                    val cy = ((rawPhoto.height - ch) * 0.20f).roundToInt().coerceAtLeast(0)
+                    Rect(0, cy, rawPhoto.width, (cy + ch).coerceAtMost(rawPhoto.height))
                 }
-                Rect(0, cy, rawPhoto.width, (cy + ch).coerceAtMost(rawPhoto.height))
+                canvas.drawBitmap(rawPhoto, srcRect, Rect(0, 0, safeW, safeH), paint)
+                rawPhoto.recycle()
+            } else {
+                paint.color = Color.parseColor("#0B1B34")
+                canvas.drawRect(0f, 0f, w, h, paint)
             }
 
-            canvas.drawBitmap(rawPhoto, srcRect, Rect(0, 0, safeW, safeH), paint)
-            rawPhoto.recycle()
-        } else {
-            paint.color = Color.parseColor("#0B1B34")
-            canvas.drawRect(0f, 0f, w, h, paint)
+            // Subtle sunrise / sunset golden-hour horizon warmth on overcast/snowy daytime scenes
+            val safeTwilight = twilightIntensity.safeClamp(0f, 1f)
+            if (isDay && !hasTornadoWarning && !isStorm &&
+                (solarPhase == SolarPhase.SUNRISE || solarPhase == SolarPhase.SUNSET) &&
+                safeTwilight > 0.02f
+            ) {
+                val effI = (safeTwilight * 0.55f).safeClamp(0f, 1f)
+                val midAlpha = (42f * effI).roundToInt().safeClamp(0, 64)
+                val botAlpha = (64f * effI).roundToInt().safeClamp(0, 88)
+                val isSunrise = solarPhase == SolarPhase.SUNRISE
+                val midColor = if (isSunrise) Color.argb(midAlpha, 253, 186, 116) else Color.argb(midAlpha, 251, 146, 60)
+                val botColor = if (isSunrise) Color.argb(botAlpha, 244, 114, 182) else Color.argb(botAlpha, 234, 88, 12)
+                paint.style = Paint.Style.FILL
+                paint.shader = LinearGradient(
+                    0f, h * 0.42f, 0f, h,
+                    intArrayOf(Color.TRANSPARENT, midColor, botColor),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                canvas.drawRect(0f, h * 0.42f, w, h, paint)
+                paint.shader = null
+            }
         }
 
-        // 2. Readability scrim (light on clean Option 4 blue sunny sky so natural royal/cerulean blue stays vibrant)
+        // 2. Readability scrim (light on dynamic solar skies so full-screen white-gold sun stays vibrant)
         paint.style = Paint.Style.FILL
-        val topScrim = if (isFullSunny) "#18061224" else "#48050D1C"
-        val midScrim = if (isFullSunny) "#14061224" else "#36061022"
-        val botScrim = if (isFullSunny) "#68051020" else "#86040A17"
+        val topScrim = if (isSolarArcDay) "#1E061020" else "#48050D1C"
+        val midScrim = if (isSolarArcDay) "#16061020" else "#36061022"
+        val botScrim = if (isSolarArcDay) "#5E051020" else "#86040A17"
         paint.shader = LinearGradient(
             0f, 0f, 0f, h,
             intArrayOf(
@@ -455,49 +465,20 @@ object WidgetBitmapRenderer {
                     canvas.drawBitmap(farWisp, null, RectF(fLeft, fTop, fLeft + fw, fTop + fh), paint)
                     paint.alpha = 255
                 }
-            } else if (isFullSunny) {
-                val (_, uvCurve) = SolarBitmapRenderer.computeUvProgression(uvIndex)
-                val (sunX, sunY, sunR) = computeSunStageGeometry(
+            } else if (solarArcPos != null) {
+                // Exact Full-Screen Sun moving smoothly from Sunrise horizon -> Midday apex -> Sunset horizon
+                SolarSkyRenderer.drawMovingFullScreenSun(
+                    context = context,
+                    canvas = canvas,
                     w = w,
                     h = h,
+                    dayProgress = dayProgress,
+                    solarElevation = solarElevation,
+                    pos = solarArcPos,
                     topReservedFraction = safeTopFrac,
-                    maxStageBottomFraction = maxMoonBottomFraction,
-                    uvCurve = uvCurve
+                    sunIntensityScale = solarSunScale,
+                    shimmerPhase = 0f
                 )
-
-                // Subtle warm UV-scaled atmospheric scatter behind the 3D Molten Sun
-                val warmR = sunR * (2.5f + 1.6f * uvCurve)
-                val warmPeakAlpha = (255f * (0.04f + 0.22f * uvCurve)).roundToInt().safeClamp(8, 72)
-                paint.style = Paint.Style.FILL
-                paint.shader = RadialGradient(
-                    sunX, sunY, warmR,
-                    intArrayOf(
-                        Color.argb(warmPeakAlpha, 255, 200, 84),
-                        Color.argb((warmPeakAlpha * 0.45f).roundToInt(), 251, 146, 60),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.50f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(sunX, sunY, warmR, paint)
-                paint.shader = null
-
-                // Photorealistic 3D Molten Solar Sphere + UV-scaled corona/prominences/rays
-                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
-                    context = context,
-                    uvIndex = uvIndex,
-                    discDiameterPx = (sunR * 2f * 1.25f).roundToInt().safeClamp(56, 176),
-                    phaseStep = 0,
-                    totalPhaseSteps = 4
-                )
-                val halfExtent = sunR * SolarBitmapRenderer.SOLAR_CANVAS_MULTIPLIER
-                val sunDst = RectF(
-                    sunX - halfExtent,
-                    sunY - halfExtent,
-                    sunX + halfExtent,
-                    sunY + halfExtent
-                )
-                canvas.drawBitmap(sunBmp, null, sunDst, paint)
             }
 
             // When Time Display is ON, keep top header band clean above the Moon/Sun so Time sits strictly on top
@@ -507,8 +488,8 @@ object WidgetBitmapRenderer {
                 paint.shader = LinearGradient(
                     0f, 0f, 0f, bandBottom,
                     intArrayOf(
-                        Color.parseColor(if (isFullSunny) "#B80B3B78" else "#B8060F20"),
-                        Color.parseColor(if (isFullSunny) "#660E4B94" else "#66071328"),
+                        Color.parseColor(if (isSolarArcDay) "#A4072A5E" else "#B8060F20"),
+                        Color.parseColor(if (isSolarArcDay) "#540A397A" else "#66071328"),
                         Color.TRANSPARENT
                     ),
                     floatArrayOf(0f, 0.72f, 1f),
@@ -629,79 +610,82 @@ object WidgetBitmapRenderer {
     }
 
     /**
-     * Renders 3 aligned 3D Molten Solar + UV Corona animation frames (`phaseStep = 1..3`) for
-     * `widget_sun_pulse_flipper` so full Sunny (`CLEAR_DAY`) widgets show a gently churning
-     * liquid-molten center and UV-scaled solar radiance aligned pixel-for-pixel with the base scene.
+     * Renders 3 subtle, soft optical shimmer breathing frames aligned to the live solar arc position
+     * (`SolarSkyRenderer.computeSolarArcPosition`) so Sunny/Partly Sunny widgets share the exact
+     * living optical shimmer of the Full-Screen Sun without any cartoon spoke lines.
      */
     fun renderSolarRayFrames(
-        context: Context,
         condition: WeatherCondition,
         isDay: Boolean,
         hasTornadoWarning: Boolean,
-        uvIndex: Double = 3.0,
+        dayProgress: Float = 0.5f,
+        solarElevation: Float = 1.0f,
         widthPx: Int,
         heightPx: Int,
         topReservedFraction: Float = 0f,
-        maxStageBottomFraction: Float = 0.64f
+        horizonFraction: Float = 0.68f
     ): Triple<Bitmap, Bitmap, Bitmap>? {
-        if (hasTornadoWarning || !isDay || condition != WeatherCondition.CLEAR_DAY) {
+        val isSolarDay = isDay && !hasTornadoWarning &&
+            (condition == WeatherCondition.CLEAR_DAY || condition == WeatherCondition.PARTLY_CLOUDY_DAY)
+        if (!isSolarDay) {
             return null
         }
 
         val safeTopFrac = topReservedFraction.safeClamp(0f, 0.40f)
-        val scale = 0.68f
-        val safeW = (widthPx * scale).roundToInt().safeClamp(144, 300)
-        val safeH = (heightPx * scale).roundToInt().safeClamp(108, 260)
+        val safeW = (widthPx * 0.54f).roundToInt().safeClamp(152, 232)
+        val safeH = (heightPx * 0.54f).roundToInt().safeClamp(116, 188)
         val w = safeW.toFloat()
         val h = safeH.toFloat()
 
-        val (_, uvCurve) = SolarBitmapRenderer.computeUvProgression(uvIndex)
-        val (sunX, sunY, sunR) = computeSunStageGeometry(
+        val pos = SolarSkyRenderer.computeSolarArcPosition(
             w = w,
             h = h,
+            dayProgress = dayProgress,
+            solarElevation = solarElevation,
             topReservedFraction = safeTopFrac,
-            maxStageBottomFraction = maxStageBottomFraction,
-            uvCurve = uvCurve
+            horizonFraction = horizonFraction
         )
-        val halfExtent = sunR * SolarBitmapRenderer.SOLAR_CANVAS_MULTIPLIER
-        val sunDst = RectF(
-            sunX - halfExtent,
-            sunY - halfExtent,
-            sunX + halfExtent,
-            sunY + halfExtent
-        )
-        val discPx = (sunR * 2f * 1.25f).roundToInt().safeClamp(52, 164)
 
-        fun buildFrame(phaseStep: Int): Bitmap {
+        fun buildFrame(frameIndex: Int): Bitmap {
             val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            if (safeTopFrac > 0.01f) {
-                canvas.save()
-                canvas.clipRect(0f, h * safeTopFrac, w, h)
-                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
-                    context = context,
-                    uvIndex = uvIndex,
-                    discDiameterPx = discPx,
-                    phaseStep = phaseStep,
-                    totalPhaseSteps = 4
-                )
-                canvas.drawBitmap(sunBmp, null, sunDst, paint)
-                canvas.restore()
-            } else {
-                val sunBmp = SolarBitmapRenderer.renderMoltenSunBitmap(
-                    context = context,
-                    uvIndex = uvIndex,
-                    discDiameterPx = discPx,
-                    phaseStep = phaseStep,
-                    totalPhaseSteps = 4
-                )
-                canvas.drawBitmap(sunBmp, null, sunDst, paint)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val scaleMul = when (frameIndex) {
+                0 -> 0.94f
+                1 -> 1.04f
+                else -> 1.12f
             }
+            val peakAlpha = when (frameIndex) {
+                0 -> 26
+                1 -> 40
+                else -> 32
+            }
+            val midAlpha = (peakAlpha * 0.52f).roundToInt()
+            val haloR = pos.coreRadius * 2.9f * scaleMul
+
+            val save = canvas.save()
+            val topClip = if (safeTopFrac > 0.01f) h * safeTopFrac else 0f
+            val botClip = if (solarElevation < 0.58f) pos.horizonY else h
+            canvas.clipRect(0f, topClip, w, botClip.coerceAtLeast(topClip + 1f))
+
+            paint.style = Paint.Style.FILL
+            paint.shader = RadialGradient(
+                pos.sunX, pos.sunY, haloR,
+                intArrayOf(
+                    Color.argb(peakAlpha, 255, 250, 215),
+                    Color.argb(midAlpha, 253, 186, 116),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.48f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(pos.sunX, pos.sunY, haloR, paint)
+            paint.shader = null
+            canvas.restoreToCount(save)
             return bmp
         }
 
-        return Triple(buildFrame(1), buildFrame(2), buildFrame(3))
+        return Triple(buildFrame(0), buildFrame(1), buildFrame(2))
     }
 
     /**
@@ -802,15 +786,17 @@ object WidgetBitmapRenderer {
             .safeClamp(minCloudTop, (h * 0.68f - ch).coerceAtLeast(minCloudTop))
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val isLightSunnyClouds = isDay && condition == WeatherCondition.PARTLY_CLOUDY_DAY && safeClouds <= 36
+        val cloudAlphaScale = if (isLightSunnyClouds) 0.68f else 1.0f
 
         // Variation Frame 1: Billowing volumetric wisp (variant 0) + sculpted 3D foreground cloud
         val frame1 = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         Canvas(frame1).apply {
             val wispW = w * 0.48f
             val wispH = wispW * 0.56f
-            paint.alpha = if (!isDay) 150 else 172
+            paint.alpha = ((if (!isDay) 150 else 172) * cloudAlphaScale).roundToInt()
             drawBitmap(wisp0, null, RectF(w * 0.14f, h * 0.21f, w * 0.14f + wispW, h * 0.21f + wispH), paint)
-            paint.alpha = 228
+            paint.alpha = (228 * cloudAlphaScale).roundToInt()
             drawBitmap(sculpted, null, RectF(cLeft, cTop, cLeft + cw, cTop + ch), paint)
         }
 
@@ -819,14 +805,14 @@ object WidgetBitmapRenderer {
         Canvas(frame2).apply {
             val streakW = w * 0.60f
             val streakH = streakW * 0.52f
-            paint.alpha = if (!isDay) 162 else 184
+            paint.alpha = ((if (!isDay) 162 else 184) * cloudAlphaScale).roundToInt()
             drawBitmap(wisp1, null, RectF(w * 0.07f, h * 0.26f, w * 0.07f + streakW, h * 0.26f + streakH), paint)
 
             val clusterW = (cw * 1.18f).coerceAtMost(w * 0.52f)
             val clusterH = clusterW * 0.58f
             val clLeft = (cLeft - w * 0.04f).safeClamp(w * 0.20f, w * 0.88f - clusterW)
             val clTop = (cTop + h * 0.03f).safeClamp(h * 0.20f, h * 0.72f - clusterH)
-            paint.alpha = if (!isDay) 210 else 224
+            paint.alpha = ((if (!isDay) 210 else 224) * cloudAlphaScale).roundToInt()
             drawBitmap(wisp2, null, RectF(clLeft, clTop, clLeft + clusterW, clTop + clusterH), paint)
         }
 
@@ -835,19 +821,19 @@ object WidgetBitmapRenderer {
         Canvas(frame3).apply {
             val highW = w * 0.52f
             val highH = highW * 0.56f
-            paint.alpha = if (!isDay) 156 else 178
+            paint.alpha = ((if (!isDay) 156 else 178) * cloudAlphaScale).roundToInt()
             drawBitmap(wisp2, null, RectF(w * 0.18f, h * 0.15f, w * 0.18f + highW, h * 0.15f + highH), paint)
 
             val lowW = w * 0.46f
             val lowH = lowW * 0.50f
-            paint.alpha = if (!isDay) 128 else 148
+            paint.alpha = ((if (!isDay) 128 else 148) * cloudAlphaScale).roundToInt()
             drawBitmap(wisp1, null, RectF(w * 0.24f, h * 0.44f, w * 0.24f + lowW, h * 0.44f + lowH), paint)
 
             val altCw = cw * 0.85f
             val altCh = ch * 0.85f
             val altLeft = (cLeft + w * 0.05f).safeClamp(w * 0.26f, w * 0.86f - altCw)
             val altTop = (cTop + h * 0.04f).safeClamp(h * 0.22f, h * 0.72f - altCh)
-            paint.alpha = 216
+            paint.alpha = (216 * cloudAlphaScale).roundToInt()
             drawBitmap(sculpted, null, RectF(altLeft, altTop, altLeft + altCw, altTop + altCh), paint)
         }
 

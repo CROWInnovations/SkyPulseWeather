@@ -1,5 +1,6 @@
 package com.crowinnovations.skypulseweather.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -44,6 +45,7 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.layout.wrapContentHeight
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
@@ -55,12 +57,14 @@ import com.crowinnovations.skypulseweather.data.local.AppPreferences
 import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
 import com.crowinnovations.skypulseweather.data.repository.WeatherRepository
 import com.crowinnovations.skypulseweather.domain.BackingTone
+import com.crowinnovations.skypulseweather.domain.CelestialTimeResolver
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.SavedLocation
+import com.crowinnovations.skypulseweather.domain.SolarPhase
 import com.crowinnovations.skypulseweather.domain.TempUnit
 import com.crowinnovations.skypulseweather.domain.WeatherCondition
 import com.crowinnovations.skypulseweather.domain.WeatherSnapshot
@@ -109,7 +113,12 @@ internal data class WidgetDataModel(
     val condition: WeatherCondition,
     val isDay: Boolean,
     val cloudCoverPercent: Int,
-    val uvIndex: Double = 3.0,
+    val dayProgress: Float = 0.5f,
+    val solarElevation: Float = 1.0f,
+    val solarPhase: SolarPhase = SolarPhase.DAY,
+    val twilightIntensity: Float = 0f,
+    val solarEventLine: String = "",
+    val nextTransitionEpochMillis: Long = 0L,
     val hasTornadoWarning: Boolean,
     val moonPhase: MoonPhaseInfo,
     val fetchedAtMillis: Long,
@@ -127,6 +136,7 @@ object WeatherWidgetPublisher {
     const val EXTRA_LOCATION_ID = "extra_location_id"
     const val ACTION_SCROLL_FORECAST = "com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST"
     const val EXTRA_TARGET_OFFSET = "extra_target_day_offset"
+    const val ACTION_SOLAR_TRANSITION = "com.crowinnovations.skypulseweather.ACTION_SOLAR_TRANSITION"
     const val ACTION_NOOP_SLIDER_TAP = "com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP"
     const val EXTRA_NOOP_DAY_INDEX = "extra_noop_day_index"
 
@@ -183,6 +193,7 @@ object WeatherWidgetPublisher {
             tempUnit = prefs.tempUnit,
             windUnit = prefs.windUnit
         )
+        scheduleNextSolarTransitionAlarm(appContext, model.nextTransitionEpochMillis, model.isDay)
 
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -366,6 +377,14 @@ object WeatherWidgetPublisher {
             ((hDp - 44f) / hDp.coerceAtLeast(60f)).safeClamp(topReservedFraction + 0.18f, 0.72f)
         }
 
+        val horizonFraction = if (isLargeForecastMode) {
+            val tenDayActualH = stripHeightFloat + (if (isTall && model.days.size > 5) 20f else 8f)
+            ((hDp - 4f - tenDayActualH) / hDp.coerceAtLeast(80f))
+                .safeClamp(topReservedFraction + 0.25f, 0.80f)
+        } else {
+            0.82f
+        }
+
         val isLargerThan2x2 = (wDp > 212f && hDp >= 108f) || (wDp >= 108f && hDp > 212f)
         val (targetW, targetH) = WidgetBitmapRenderer.targetCanvasSizeForAspect(wDp, hDp)
         val sceneBitmap = WidgetBitmapRenderer.renderWidgetSceneBackdrop(
@@ -375,11 +394,15 @@ object WeatherWidgetPublisher {
             cloudCoverPercent = model.cloudCoverPercent,
             hasTornadoWarning = model.hasTornadoWarning,
             moonPhase = model.moonPhase,
-            uvIndex = model.uvIndex,
+            dayProgress = model.dayProgress,
+            solarElevation = model.solarElevation,
+            solarPhase = model.solarPhase,
+            twilightIntensity = model.twilightIntensity,
             widthPx = targetW,
             heightPx = targetH,
             topReservedFraction = topReservedFraction,
             maxMoonBottomFraction = maxMoonBottomFraction,
+            horizonFraction = horizonFraction,
             suppressStaticRainStreaks = isLargerThan2x2
         )
 
@@ -397,15 +420,15 @@ object WeatherWidgetPublisher {
                 topReservedFraction = topReservedFraction
             )
             val sunRayFrames = WidgetBitmapRenderer.renderSolarRayFrames(
-                context = context,
                 condition = model.condition,
                 isDay = model.isDay,
                 hasTornadoWarning = model.hasTornadoWarning,
-                uvIndex = model.uvIndex,
+                dayProgress = model.dayProgress,
+                solarElevation = model.solarElevation,
                 widthPx = targetW,
                 heightPx = targetH,
                 topReservedFraction = topReservedFraction,
-                maxStageBottomFraction = maxMoonBottomFraction
+                horizonFraction = horizonFraction
             )
             val fallingRainCurtain = WidgetBitmapRenderer.renderSeamlessFallingRainCurtain(
                 condition = model.condition,
@@ -541,6 +564,39 @@ object WeatherWidgetPublisher {
             providerClassName?.endsWith("WeatherWidget5x2Receiver") == true -> listOf(390f to 215f)
             providerClassName?.endsWith("WeatherWidget5x3Receiver") == true -> listOf(390f to 310f)
             else -> listOf(320f to 215f)
+        }
+    }
+
+    private fun scheduleNextSolarTransitionAlarm(
+        context: Context,
+        transitionEpochMillis: Long,
+        isDay: Boolean
+    ) {
+        val now = System.currentTimeMillis()
+        val nextArcStepMillis = if (isDay) {
+            minOf(
+                if (transitionEpochMillis > now + 2_000L) transitionEpochMillis + 3_000L else now + 15L * 60_000L,
+                now + 15L * 60_000L
+            )
+        } else {
+            if (transitionEpochMillis <= now + 2_000L) return
+            transitionEpochMillis + 3_000L
+        }
+        runCatching {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(context, WeatherGlanceReceiver::class.java).apply {
+                action = ACTION_SOLAR_TRANSITION
+                data = Uri.parse("skypulse://widget/solar_transition")
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(context, 9409, intent, flags)
+            alarmManager.setWindow(
+                AlarmManager.RTC,
+                nextArcStepMillis,
+                45_000L,
+                pi
+            )
         }
     }
 }
@@ -962,18 +1018,27 @@ internal fun buildWidgetDataModel(
         )
     }
 
-    val curStr = tempUnit.format(snapshot.currentTempCelsius)
-    val feelsStr = tempUnit.format(snapshot.feelsLikeCelsius)
-    val highStr = tempUnit.format(snapshot.highCelsius)
-    val lowStr = tempUnit.format(snapshot.lowCelsius)
-    val safeHumidity = snapshot.humidityPercent.safeClamp(0, 100)
-    val windUv = snapshot.formatWindAndUvLine(windUnit = windUnit, compact = true)
+    val nowMillis = System.currentTimeMillis()
+    val is24Hour = android.text.format.DateFormat.is24HourFormat(context)
+    val (liveSnap, celestial) = CelestialTimeResolver.applyLiveSolarState(
+        snapshot = snapshot,
+        location = location,
+        nowMillis = nowMillis,
+        is24Hour = is24Hour
+    )
+
+    val curStr = tempUnit.format(liveSnap.currentTempCelsius)
+    val feelsStr = tempUnit.format(liveSnap.feelsLikeCelsius)
+    val highStr = tempUnit.format(liveSnap.highCelsius)
+    val lowStr = tempUnit.format(liveSnap.lowCelsius)
+    val safeHumidity = liveSnap.humidityPercent.safeClamp(0, 100)
+    val windUv = liveSnap.formatWindAndUvLine(windUnit = windUnit, compact = true)
 
     val timeFmt = SimpleDateFormat("h:mm a", Locale.US)
-    val updatedTime = timeFmt.format(Date(snapshot.fetchedAtMillis))
+    val updatedTime = timeFmt.format(Date(liveSnap.fetchedAtMillis))
 
     val glyphCache = mutableMapOf<WeatherCondition, Bitmap>()
-    val dayItems = snapshot.daily.take(10).map { d ->
+    val dayItems = liveSnap.daily.take(10).map { d ->
         val glyph = glyphCache.getOrPut(d.condition) {
             WidgetBitmapRenderer.renderMiniGlyph(context, d.condition, 72)
         }
@@ -988,7 +1053,7 @@ internal fun buildWidgetDataModel(
         )
     }
 
-    val firstAlert = snapshot.alerts.firstOrNull()?.let { alert ->
+    val firstAlert = liveSnap.alerts.firstOrNull()?.let { alert ->
         "⚠ ${alert.event}"
     }
 
@@ -999,22 +1064,27 @@ internal fun buildWidgetDataModel(
         currentTemp = curStr,
         highLowCompact = "$highStr / $lowStr",
         highLowLabeled = hlLabeled,
-        conditionOnly = snapshot.conditionLabel,
+        conditionOnly = liveSnap.conditionLabel,
         feelsOnly = "Feels $feelsStr",
         humidityLine = "Humidity $safeHumidity%",
-        subtitleSmall = "${snapshot.conditionLabel} · Feels $feelsStr",
-        highLowSkyFeelsWide = "$hlLabeled   ·   ${snapshot.conditionLabel}   ·   Feels $feelsStr",
-        highLowSkyFeelsCompact = "$hlLabeled  ·  ${snapshot.conditionLabel}  ·  Feels $feelsStr",
+        subtitleSmall = "${liveSnap.conditionLabel} · Feels $feelsStr",
+        highLowSkyFeelsWide = "$hlLabeled   ·   ${liveSnap.conditionLabel}   ·   Feels $feelsStr",
+        highLowSkyFeelsCompact = "$hlLabeled  ·  ${liveSnap.conditionLabel}  ·  Feels $feelsStr",
         windAndUvLine = windUv,
         updatedLabel = "$updatedTime ↻",
         alertSummary = firstAlert,
-        condition = snapshot.condition,
-        isDay = snapshot.isDay,
-        cloudCoverPercent = snapshot.effectiveCloudCover,
-        uvIndex = snapshot.uvIndex,
-        hasTornadoWarning = snapshot.hasTornadoWarning,
-        moonPhase = moonPhase,
-        fetchedAtMillis = snapshot.fetchedAtMillis,
+        condition = liveSnap.condition,
+        isDay = liveSnap.isDay,
+        cloudCoverPercent = liveSnap.effectiveCloudCover,
+        dayProgress = celestial.dayProgress,
+        solarElevation = celestial.solarElevation,
+        solarPhase = celestial.solarPhase,
+        twilightIntensity = celestial.twilightIntensity,
+        solarEventLine = celestial.nextSolarEventLabel,
+        nextTransitionEpochMillis = celestial.nextTransitionEpochMillis,
+        hasTornadoWarning = liveSnap.hasTornadoWarning,
+        moonPhase = celestial.moonPhase,
+        fetchedAtMillis = liveSnap.fetchedAtMillis,
         days = dayItems
     )
 }
@@ -1584,7 +1654,8 @@ private fun WidgetCardSurface(
                 val showWindLine = model.windAndUvLine.isNotEmpty() && (isTall || effectiveH >= 152f)
                 val stripWidthFloat = (widthDp - 20f).coerceAtLeast(150f)
                 val hasMoonPhaseCol = hasNightMoonStage
-                val telemetryWidthFloat = if (hasMoonPhaseCol) {
+                val hasRightSolarCol = hasNightMoonStage || model.solarEventLine.isNotEmpty()
+                val telemetryWidthFloat = if (hasRightSolarCol) {
                     availLeftWidthDp
                 } else {
                     stripWidthFloat
@@ -1687,7 +1758,7 @@ private fun WidgetCardSurface(
                     tempOpticalLeadDp
                 }
 
-                // Moon Phase centered directly under the large 3D Moon in the right-hand open space
+                // Moon Phase + Sunrise/Sunset centered directly in the right-hand celestial space
                 val moonPhaseSpFloat = autoFitWidgetLineSp(
                     context = context,
                     text = model.moonPhase.phaseName,
@@ -1697,7 +1768,33 @@ private fun WidgetCardSurface(
                     hostResizeRatio = hostResizeRatio,
                     fontScale = fontScale
                 )
-                val moonPhaseHeightFloat = moonPhaseSpFloat * fontScale * 1.38f + 5f
+                // Half size (0.5sp) smaller than moon phase font, in the exact Wind Speed grey (#E2E8F0)
+                val solarEventPhysicalSp = (moonPhasePhysicalSp - 0.5f).coerceAtLeast(5.7f)
+                val rawSolarEventSpFloat = autoFitWidgetLineSp(
+                    context = context,
+                    text = model.solarEventLine,
+                    availWidthDp = (rightSpaceFloat - 4f).coerceAtLeast(72f),
+                    desiredPhysicalSp = solarEventPhysicalSp,
+                    minReadablePhysicalSp = 5.6f,
+                    hostResizeRatio = hostResizeRatio,
+                    fontScale = fontScale
+                )
+                val maxAllowedSolarVirtualSp = (moonPhaseSpFloat - (0.5f / safeHostRatio)).coerceAtLeast(5.6f / safeHostRatio)
+                val solarEventSpFloat = minOf(rawSolarEventSpFloat, maxAllowedSolarVirtualSp)
+
+                val actualStripOverhead = if (showTenDayStrip) {
+                    stripHeightFloat + (if (isTall && model.days.size > 5) 20f else 8f)
+                } else {
+                    0f
+                }
+                val actualStageAvailDp = (heightDp - topPadFloat - 4f - clockOverhead -
+                    actualStripOverhead - alertOverhead)
+                    .coerceAtLeast(64f)
+                val estNightLabelsHeightDp = if (model.solarEventLine.isNotEmpty()) {
+                    (moonPhaseSpFloat + solarEventSpFloat) * fontScale * 1.20f + 3.5f
+                } else {
+                    moonPhaseSpFloat * fontScale * 1.24f + 2f
+                }
                 val rawMoonBottomDp = WidgetBitmapRenderer.computeMoonBottomDp(
                     widthDp = widthDp,
                     heightDp = heightDp,
@@ -1706,7 +1803,7 @@ private fun WidgetCardSurface(
                 )
                 val desiredMoonPhaseTop = rawMoonBottomDp - topPadFloat - clockOverhead + 1.5f
                 val moonPhaseTopSpacerDp = desiredMoonPhaseTop
-                    .safeClamp(6f, (stageAvailableHeightDp - moonPhaseHeightFloat - 6f).coerceAtLeast(6f)).dp
+                    .safeClamp(6f, (actualStageAvailDp - estNightLabelsHeightDp - 1f).coerceAtLeast(6f)).dp
 
                 val moonPhaseRemoteViews = if (hasNightMoonStage) {
                     RemoteViews(context.packageName, R.layout.widget_celestial_labels).apply {
@@ -1717,7 +1814,34 @@ private fun WidgetCardSurface(
                             TypedValue.COMPLEX_UNIT_SP,
                             moonPhaseSpFloat
                         )
-                        setViewVisibility(R.id.widget_celestial_hilo_label, View.GONE)
+                        if (model.solarEventLine.isNotEmpty()) {
+                            setViewVisibility(R.id.widget_celestial_hilo_label, View.VISIBLE)
+                            setTextViewText(R.id.widget_celestial_hilo_label, model.solarEventLine)
+                            setTextViewTextSize(
+                                R.id.widget_celestial_hilo_label,
+                                TypedValue.COMPLEX_UNIT_SP,
+                                solarEventSpFloat
+                            )
+                            setTextColor(R.id.widget_celestial_hilo_label, 0xFFE2E8F0.toInt())
+                        } else {
+                            setViewVisibility(R.id.widget_celestial_hilo_label, View.GONE)
+                        }
+                    }
+                } else {
+                    null
+                }
+
+                val daySolarRemoteViews = if (!hasNightMoonStage && model.solarEventLine.isNotEmpty()) {
+                    RemoteViews(context.packageName, R.layout.widget_celestial_labels).apply {
+                        setViewVisibility(R.id.widget_moon_phase_label, View.GONE)
+                        setViewVisibility(R.id.widget_celestial_hilo_label, View.VISIBLE)
+                        setTextViewText(R.id.widget_celestial_hilo_label, model.solarEventLine)
+                        setTextViewTextSize(
+                            R.id.widget_celestial_hilo_label,
+                            TypedValue.COMPLEX_UNIT_SP,
+                            solarEventSpFloat
+                        )
+                        setTextColor(R.id.widget_celestial_hilo_label, 0xFFE2E8F0.toInt())
                     }
                 } else {
                     null
@@ -1933,12 +2057,12 @@ private fun WidgetCardSurface(
                                     remoteViews = moonPhaseRemoteViews,
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
-                                        .height(moonPhaseHeightFloat.dp)
+                                        .wrapContentHeight()
                                 )
                             }
                         }
                     } else {
-                        // Daytime / Storm layout: Full-width unconstrained City + top-right Refresh, Centered Temp, Bottom Full-Width Telemetry
+                        // Daytime / Storm layout: Full-width unconstrained City + top-right Refresh, Centered Temp, Bottom Telemetry + Sunset
                         Column(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
@@ -1998,50 +2122,115 @@ private fun WidgetCardSurface(
                             }
                         }
 
-                        val dayDetailsModifier = if (hasDetailsBacking) {
-                            GlanceModifier
-                                .fillMaxWidth()
-                                .cornerRadius(12.dp)
-                                .background(ColorProvider(detailsBackingColor))
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        if (daySolarRemoteViews != null) {
+                            val dayLeftDetailsModifier = if (hasDetailsBacking) {
+                                GlanceModifier
+                                    .width(availLeftWidthDp.dp)
+                                    .cornerRadius(12.dp)
+                                    .background(ColorProvider(detailsBackingColor))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            } else {
+                                GlanceModifier.width(availLeftWidthDp.dp)
+                            }
+                            Row(
+                                modifier = GlanceModifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Bottom
+                            ) {
+                                Column(
+                                    modifier = dayLeftDetailsModifier,
+                                    horizontalAlignment = Alignment.Start
+                                ) {
+                                    Text(
+                                        text = hlPrimaryLineText,
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            color = detailsPrimaryColor,
+                                            fontSize = hlPrimarySpFloat.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    Text(
+                                        text = condHumidityLineText,
+                                        maxLines = 1,
+                                        style = TextStyle(
+                                            color = detailsHumidityColor,
+                                            fontSize = condHumiditySpFloat.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                    if (showWindLine) {
+                                        Text(
+                                            text = model.windAndUvLine,
+                                            maxLines = 1,
+                                            style = TextStyle(
+                                                color = detailsWindUvColor,
+                                                fontSize = windUvSpFloat.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = GlanceModifier.width(2.dp))
+                                Column(
+                                    modifier = GlanceModifier
+                                        .width(rightCelestialColDp)
+                                        .padding(bottom = 1.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    AndroidRemoteViews(
+                                        remoteViews = daySolarRemoteViews,
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .wrapContentHeight()
+                                    )
+                                }
+                            }
                         } else {
-                            GlanceModifier.fillMaxWidth()
-                        }
-                        Column(
-                            modifier = dayDetailsModifier,
-                            horizontalAlignment = Alignment.Start
-                        ) {
-                            Text(
-                                text = hlPrimaryLineText,
-                                maxLines = 1,
-                                modifier = GlanceModifier.fillMaxWidth(),
-                                style = TextStyle(
-                                    color = detailsPrimaryColor,
-                                    fontSize = hlPrimarySpFloat.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            Text(
-                                text = condHumidityLineText,
-                                maxLines = 1,
-                                modifier = GlanceModifier.fillMaxWidth(),
-                                style = TextStyle(
-                                    color = detailsHumidityColor,
-                                    fontSize = condHumiditySpFloat.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            )
-                            if (showWindLine) {
+                            val dayDetailsModifier = if (hasDetailsBacking) {
+                                GlanceModifier
+                                    .fillMaxWidth()
+                                    .cornerRadius(12.dp)
+                                    .background(ColorProvider(detailsBackingColor))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                            } else {
+                                GlanceModifier.fillMaxWidth()
+                            }
+                            Column(
+                                modifier = dayDetailsModifier,
+                                horizontalAlignment = Alignment.Start
+                            ) {
                                 Text(
-                                    text = model.windAndUvLine,
+                                    text = hlPrimaryLineText,
                                     maxLines = 1,
                                     modifier = GlanceModifier.fillMaxWidth(),
                                     style = TextStyle(
-                                        color = detailsWindUvColor,
-                                        fontSize = windUvSpFloat.sp,
+                                        color = detailsPrimaryColor,
+                                        fontSize = hlPrimarySpFloat.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 )
+                                Text(
+                                    text = condHumidityLineText,
+                                    maxLines = 1,
+                                    modifier = GlanceModifier.fillMaxWidth(),
+                                    style = TextStyle(
+                                        color = detailsHumidityColor,
+                                        fontSize = condHumiditySpFloat.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                                if (showWindLine) {
+                                    Text(
+                                        text = model.windAndUvLine,
+                                        maxLines = 1,
+                                        modifier = GlanceModifier.fillMaxWidth(),
+                                        style = TextStyle(
+                                            color = detailsWindUvColor,
+                                            fontSize = windUvSpFloat.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
                             }
                         }
                     }

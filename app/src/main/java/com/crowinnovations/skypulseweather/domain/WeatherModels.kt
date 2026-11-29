@@ -157,7 +157,9 @@ data class DailyForecastItem(
     val highCelsius: Double,
     val lowCelsius: Double,
     val precipProbability: Int,
-    val weatherCode: Int
+    val weatherCode: Int,
+    val sunriseIso: String = "",
+    val sunsetIso: String = ""
 ) {
     val condition: WeatherCondition
         get() = WeatherCondition.fromWmo(weatherCode, isDay = true)

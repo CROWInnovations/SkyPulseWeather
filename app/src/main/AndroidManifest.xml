@@ -110,10 +110,14 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.sec.android.widgetapp.APPWIDGET_RESIZE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
             <intent-filter>
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_REFRESH_WIDGET" />
                 <action android:name="com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST" />
+                <action android:name="com.crowinnovations.skypulseweather.ACTION_SOLAR_TRANSITION" />
                 <data android:scheme="skypulse" />
             </intent-filter>
             <meta-data

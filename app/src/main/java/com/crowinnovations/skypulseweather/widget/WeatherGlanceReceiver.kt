@@ -79,6 +79,28 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
             return
         }
 
+        if (action == WeatherWidgetPublisher.ACTION_SOLAR_TRANSITION ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED ||
+            action == Intent.ACTION_DATE_CHANGED
+        ) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            receiverScope.launch {
+                try {
+                    val entryPoint = EntryPointAccessors.fromApplication(
+                        appContext,
+                        WidgetEntryPoint::class.java
+                    )
+                    entryPoint.weatherRepository().refreshAllLocations(force = false)
+                    WeatherWidgetPublisher.publishAll(appContext)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+
         super.onReceive(context, intent)
     }
 

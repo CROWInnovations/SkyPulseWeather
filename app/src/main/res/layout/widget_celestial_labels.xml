@@ -28,6 +28,7 @@
         android:id="@+id/widget_celestial_hilo_label"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_marginTop="1dp"
         android:ellipsize="end"
         android:gravity="center"
         android:includeFontPadding="false"
@@ -37,8 +38,9 @@
         android:shadowDy="1.5"
         android:shadowRadius="4.5"
         android:singleLine="true"
-        android:textColor="#F8FAFC"
-        android:textSize="10.8sp"
-        android:textStyle="bold" />
+        android:textColor="#E2E8F0"
+        android:textSize="9.3sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
 </LinearLayout>

@@ -22,6 +22,9 @@ data class OpenMeteoCurrentDto(
     val precipitation: Double = 0.0,
     @SerialName("weather_code") val weatherCode: Int = 0,
     @SerialName("cloud_cover") val cloudCover: Int = -1,
+    @SerialName("cloud_cover_low") val cloudCoverLow: Int = -1,
+    @SerialName("direct_radiation") val directRadiation: Double = -1.0,
+    @SerialName("shortwave_radiation") val shortwaveRadiation: Double = -1.0,
     @SerialName("wind_speed_10m") val windSpeed10m: Double = -1.0,
     @SerialName("relative_humidity_2m") val relativeHumidity2m: Int = 0,
     @SerialName("uv_index") val uvIndex: Double = -1.0
@@ -33,6 +36,9 @@ data class OpenMeteoHourlyDto(
     @SerialName("temperature_2m") val temperature2m: List<Double?> = emptyList(),
     @SerialName("precipitation_probability") val precipitationProbability: List<Int?> = emptyList(),
     @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
+    @SerialName("cloud_cover") val cloudCover: List<Int?> = emptyList(),
+    @SerialName("cloud_cover_low") val cloudCoverLow: List<Int?> = emptyList(),
+    @SerialName("direct_radiation") val directRadiation: List<Double?> = emptyList(),
     @SerialName("is_day") val isDay: List<Int?> = emptyList()
 )
 
@@ -42,7 +48,9 @@ data class OpenMeteoDailyDto(
     @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
     @SerialName("temperature_2m_max") val temperatureMax: List<Double?> = emptyList(),
     @SerialName("temperature_2m_min") val temperatureMin: List<Double?> = emptyList(),
-    @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Int?> = emptyList()
+    @SerialName("precipitation_probability_max") val precipitationProbabilityMax: List<Int?> = emptyList(),
+    val sunrise: List<String?> = emptyList(),
+    val sunset: List<String?> = emptyList()
 )
 
 @Serializable
@@ -109,7 +117,38 @@ data class NwsPointsResponse(
 
 @Serializable
 data class NwsPointsPropertiesDto(
+    val forecast: String? = null,
+    val forecastHourly: String? = null,
     val relativeLocation: NwsRelativeLocationDto? = null
+)
+
+@Serializable
+data class NwsForecastResponse(
+    val properties: NwsForecastPropertiesDto? = null
+)
+
+@Serializable
+data class NwsForecastPropertiesDto(
+    val periods: List<NwsForecastPeriodDto> = emptyList()
+)
+
+@Serializable
+data class NwsForecastPeriodDto(
+    val startTime: String = "",
+    val endTime: String = "",
+    val isDaytime: Boolean = true,
+    val temperature: Double? = null,
+    val temperatureUnit: String? = null,
+    val probabilityOfPrecipitation: NwsQuantitativeValueDto? = null,
+    val relativeHumidity: NwsQuantitativeValueDto? = null,
+    val windSpeed: String? = null,
+    val icon: String? = null,
+    val shortForecast: String? = null
+)
+
+@Serializable
+data class NwsQuantitativeValueDto(
+    val value: Double? = null
 )
 
 @Serializable

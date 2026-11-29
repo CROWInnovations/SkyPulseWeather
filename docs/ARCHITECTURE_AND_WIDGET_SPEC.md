@@ -1,6 +1,6 @@
-# SkyPulse Weather v2.0.0 — Architecture & Widget Touch Specification
+# SkyPulse Weather v2.0.3 — Architecture & Widget Touch Specification
 
-This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.0` (`versionCode = 16`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
+This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.3` (`versionCode = 19`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
 
 ---
 
@@ -100,8 +100,18 @@ All four components below must remain intact together:
 
 ---
 
-## 4. 3D Molten UV-Reactive Solar Engine (`v2.0.1`)
+## 4. Unified Photographic Solar Arc & Timezone-Accurate Celestial Engine (`v2.0.3`)
 
-- **Shared Engine (`ui/components/SolarBitmapRenderer.kt`)**:
-  - Decodes normalized `res/drawable-nodpi/sun_molten_3d.jpg` (`512×512`) over clean low-glare daytime sky `res/drawable-nodpi/sky_sunny_clear_3d.jpg`.
-  - Dual-layer counter-advecting 3D spherical molten plasma core gives the center of the Sun a live churning liquid-magma appearance, while `computeUvProgression(uvIndex)` (`uvLin^1.38`) gradually scales core incandescence, curling chromospheric prominences, and crepuscular coronal rays across `UV 1` → `UV 11+` on both Full Screen (`SkyBackdrop.kt`) and Home Widgets (`WidgetBitmapRenderer.kt`).
+- **Resolver (`domain/CelestialTime.kt`) & Renderer (`ui/components/SolarSkyRenderer.kt`)**:
+  - Combines Open-Meteo localized `daily.sunrise` & `daily.sunset` timestamps with NOAA Astronomical Solar Position equations (`90.833°` zenith) in each location's own IANA timezone (`ZoneId.of(timezoneId)`).
+  - Extracts a seamless inverse-`SCREEN` photographic sun sprite directly from `R.drawable.sky_sunny_clear_3d` so both Full Screen (`SkyBackdrop`) and Home-Screen Widgets (`WidgetBitmapRenderer`) render the exact same photographic white-hot core, golden-peach aureole, and diagonal sunbeams.
+  - Computes continuous `dayProgress` (`0.0` Sunrise → `0.5` Solar Noon → `1.0` Sunset) and `solarElevation` so the sun rises up out of the dawn horizon, climbs to its midday apex, and descends into the sunset horizon (`horizonFraction = 0.402f` above the Hourly Forecast card on portrait Full Screen; aligned to the top of the 10-Day Forecast bar on expanded widgets).
+  - Dynamically evaluates `isDay`, evening/night `LunarPhaseCalculator` true selenocentric elongation, and upcoming `Sunrise: <time>` / `Sunset: <time>` (`0.5sp` smaller than Moon Phase in `#E2E8F0` grey directly below Moon Phase above the 10-day bar, showing today's `Sunset: <time>` after actual sunrise and the next `Sunrise: <time>` after actual sunset), paired with 15-minute daytime arc & sunrise/sunset `AlarmManager.setWindow` widget transitions.
+
+---
+
+## 5. Authoritative NOAA/NWS Gridpoint & Solar-Radiation Sky Reconciliation (`v2.0.3`)
+
+- **Reconciler (`domain/SkyConditionReconciler.kt`) & Repository (`data/repository/WeatherRepository.kt`)**:
+  - Concurrently fetches official U.S. **NOAA / National Weather Service (`api.weather.gov`)** 2.5 km NDFD gridded `forecastHourly` and `forecast` periods (with strict `https://api.weather.gov/gridpoints/...` SSRF host validation and per-cell endpoint caching) alongside Open-Meteo `cloud_cover_low`, `direct_radiation`, and `shortwave_radiation`.
+  - Upgrades Open-Meteo high-cirrus `WMO 3` (`Overcast`) false positives to `Mostly sunny` (`WMO 1`) or `Partly sunny` (`WMO 2`) whenever direct sunlight (`direct_radiation >= 75–165+ W/m²` with low cloud deck `<= 20–38%`) or official NWS sky conditions (`Sunny`, `Mostly Sunny`, `Partly Sunny`) indicate sunlit clouds rather than opaque low stratus, while preserving true `Overcast` when opaque low stratus blocks direct sunlight.

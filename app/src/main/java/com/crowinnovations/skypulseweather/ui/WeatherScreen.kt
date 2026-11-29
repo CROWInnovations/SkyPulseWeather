@@ -74,10 +74,14 @@ import com.crowinnovations.skypulseweather.R
 import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
 import com.crowinnovations.skypulseweather.data.remote.RadarMapRepository
 import com.crowinnovations.skypulseweather.domain.BackingTone
+import com.crowinnovations.skypulseweather.domain.CelestialTimeResolver
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.LiveCelestialState
+import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.SavedLocation
+import com.crowinnovations.skypulseweather.domain.SolarPhase
 import com.crowinnovations.skypulseweather.domain.TempUnit
 import com.crowinnovations.skypulseweather.domain.WeatherCondition
 import com.crowinnovations.skypulseweather.domain.WeatherSnapshot
@@ -152,12 +156,51 @@ fun WeatherScreen(
     onWidgetSliderBackingToneSelect: (BackingTone) -> Unit = {},
     onGatewaySave: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            liveNowMillis = System.currentTimeMillis()
+        }
+    }
+    val is24Hour = DateFormat.is24HourFormat(context)
+    val liveMinuteBucket = liveNowMillis / 30_000L
+    val liveResolvedByLocation: Map<Long, Pair<WeatherSnapshot, LiveCelestialState>> = remember(
+        uiState.locations,
+        uiState.weatherByLocation,
+        liveMinuteBucket,
+        is24Hour
+    ) {
+        val locById = uiState.locations.associateBy { it.id }
+        uiState.weatherByLocation.mapValues { (locId, snap) ->
+            CelestialTimeResolver.applyLiveSolarState(
+                snapshot = snap,
+                location = locById[locId],
+                nowMillis = liveNowMillis,
+                is24Hour = is24Hour
+            )
+        }
+    }
+    val liveWeatherMap: Map<Long, WeatherSnapshot> = remember(liveResolvedByLocation, uiState.weatherByLocation) {
+        if (liveResolvedByLocation.isEmpty()) {
+            uiState.weatherByLocation
+        } else {
+            liveResolvedByLocation.mapValues { it.value.first }
+        }
+    }
+
     val isDark = rememberIsDarkTheme(uiState.preferences.themeMode)
-    val activeSnap = uiState.activeSnapshot
+    val activePair = uiState.activeLocation?.let { liveResolvedByLocation[it.id] }
+    val activeSnap = activePair?.first ?: uiState.activeSnapshot
+    val activeCelestial = activePair?.second
     val currentCondition = activeSnap?.condition ?: WeatherCondition.PARTLY_CLOUDY_DAY
     val currentIsDay = activeSnap?.isDay ?: true
     val currentCloudCover = activeSnap?.effectiveCloudCover ?: 35
-    val currentUvIndex = activeSnap?.uvIndex ?: 3.0
+    val currentSolarPhase = activeCelestial?.solarPhase ?: if (currentIsDay) SolarPhase.DAY else SolarPhase.NIGHT
+    val currentTwilightIntensity = activeCelestial?.twilightIntensity ?: 0f
+    val currentDayProgress = activeCelestial?.dayProgress ?: 0.5f
+    val currentSolarElevation = activeCelestial?.solarElevation ?: if (currentIsDay) 1.0f else 0f
     val hasTornadoWarning = activeSnap?.hasTornadoWarning == true
     val palette = skyPaletteFor(currentCondition, isDark)
     val scope = rememberCoroutineScope()
@@ -195,7 +238,11 @@ fun WeatherScreen(
         condition = currentCondition,
         isDay = currentIsDay,
         cloudCoverPercent = currentCloudCover,
-        uvIndex = currentUvIndex,
+        dayProgress = currentDayProgress,
+        solarElevation = currentSolarElevation,
+        solarPhase = currentSolarPhase,
+        twilightIntensity = currentTwilightIntensity,
+        moonPhaseOverride = activeCelestial?.moonPhase,
         hasTornadoWarning = hasTornadoWarning,
         topClockReserveDp = topClockReserveDp,
         palette = palette
@@ -231,7 +278,7 @@ fun WeatherScreen(
                 MultiLocationPillRow(
                     locations = uiState.locations,
                     activeLocationId = uiState.activeLocationId,
-                    weatherMap = uiState.weatherByLocation,
+                    weatherMap = liveWeatherMap,
                     tempUnit = uiState.preferences.tempUnit,
                     palette = palette,
                     onSelectLocation = onSelectLocation
@@ -240,7 +287,7 @@ fun WeatherScreen(
 
             // Single-line Updated / Offline status subtitle
             StatusTimestampRow(
-                snapshot = uiState.activeSnapshot,
+                snapshot = activeSnap,
                 offlineMessage = uiState.offlineMessage,
                 palette = palette
             )
@@ -297,7 +344,8 @@ fun WeatherScreen(
                     modifier = Modifier.weight(1f)
                 ) { pageIndex ->
                     val location = uiState.locations.getOrNull(pageIndex)
-                    val snapshot = location?.let { uiState.weatherByLocation[it.id] }
+                    val pagePair = location?.let { liveResolvedByLocation[it.id] }
+                    val snapshot = pagePair?.first ?: location?.let { uiState.weatherByLocation[it.id] }
                     val pagePalette = skyPaletteFor(
                         snapshot?.condition ?: currentCondition,
                         isDark
@@ -306,6 +354,8 @@ fun WeatherScreen(
                     LocationForecastPage(
                         location = location,
                         snapshot = snapshot,
+                        solarEventLine = pagePair?.second?.nextSolarEventLabel.orEmpty(),
+                        moonPhaseOverride = pagePair?.second?.moonPhase,
                         isRefreshing = uiState.isRefreshing,
                         tempUnit = uiState.preferences.tempUnit,
                         windUnit = uiState.preferences.windUnit,
@@ -325,7 +375,7 @@ fun WeatherScreen(
         if (uiState.showLocationsSheet) {
             ManageLocationsSheet(
                 locations = uiState.locations,
-                weatherByLocation = uiState.weatherByLocation,
+                weatherByLocation = liveWeatherMap,
                 activeLocationId = uiState.activeLocationId,
                 tempUnit = uiState.preferences.tempUnit,
                 searchQuery = uiState.searchQuery,
@@ -777,6 +827,8 @@ private fun StatusTimestampRow(
 private fun LocationForecastPage(
     location: SavedLocation?,
     snapshot: WeatherSnapshot?,
+    solarEventLine: String = "",
+    moonPhaseOverride: MoonPhaseInfo? = null,
     isRefreshing: Boolean,
     tempUnit: TempUnit,
     windUnit: WindUnit,
@@ -849,6 +901,8 @@ private fun LocationForecastPage(
                         snapshot = snapshot,
                         tempUnit = tempUnit,
                         windUnit = windUnit,
+                        solarEventLine = solarEventLine,
+                        moonPhaseOverride = moonPhaseOverride,
                         tempFontSizeSp = tempFontSizeSp,
                         tempFontStyle = tempFontStyle,
                         tempTextColorArgb = tempTextColorArgb,
@@ -902,6 +956,8 @@ private fun LocationForecastPage(
                     snapshot = snapshot,
                     tempUnit = tempUnit,
                     windUnit = windUnit,
+                    solarEventLine = solarEventLine,
+                    moonPhaseOverride = moonPhaseOverride,
                     tempFontSizeSp = tempFontSizeSp,
                     tempFontStyle = tempFontStyle,
                     tempTextColorArgb = tempTextColorArgb,

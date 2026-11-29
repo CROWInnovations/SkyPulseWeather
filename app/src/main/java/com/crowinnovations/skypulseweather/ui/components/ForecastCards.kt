@@ -61,6 +61,7 @@ import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
 import com.crowinnovations.skypulseweather.domain.HourlyForecastItem
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
+import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.TempUnit
 import com.crowinnovations.skypulseweather.domain.WeatherAlert
 import com.crowinnovations.skypulseweather.domain.WeatherSnapshot
@@ -138,6 +139,8 @@ fun HeroWeatherSection(
     snapshot: WeatherSnapshot,
     tempUnit: TempUnit,
     windUnit: WindUnit = WindUnit.MPH,
+    solarEventLine: String = "",
+    moonPhaseOverride: MoonPhaseInfo? = null,
     tempFontSizeSp: Float = UserPreferencesRepository.DEFAULT_FULL_SCREEN_TEMP_FONT_SP,
     tempFontStyle: DisplayFontStyle = DisplayFontStyle.DEFAULT,
     tempTextColorArgb: Int = DisplayTextColor.WHITE.argb,
@@ -150,7 +153,7 @@ fun HeroWeatherSection(
     val highFormatted = tempUnit.format(snapshot.highCelsius)
     val lowFormatted = tempUnit.format(snapshot.lowCelsius)
     val safeHumidity = snapshot.humidityPercent.safeClamp(0, 100)
-    val moonPhase = remember(snapshot.fetchedAtMillis) {
+    val moonPhase = moonPhaseOverride ?: remember(snapshot.fetchedAtMillis) {
         LunarPhaseCalculator.calculate()
     }
     val heroShadow = Shadow(
@@ -257,6 +260,19 @@ fun HeroWeatherSection(
                     color = Color(0xFFBAE6FD),
                     maxFontSize = 13.sp,
                     minFontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.labelMedium.copy(shadow = heroShadow),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (solarEventLine.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                AutoFitSingleLineText(
+                    text = solarEventLine,
+                    color = Color(0xFFE2E8F0),
+                    maxFontSize = 12.5.sp,
+                    minFontSize = 9.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.labelMedium.copy(shadow = heroShadow),
                     modifier = Modifier.fillMaxWidth()

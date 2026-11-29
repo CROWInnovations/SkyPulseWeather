@@ -618,47 +618,294 @@ class WeatherDomainTest {
     }
 
     @Test
-    fun moltenSolarUvProgressionBuildsSlowlyAndSafelyAcrossAllTiers() {
-        val (lin1, curve1) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(1.0)
-        val (lin3, curve3) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(3.0)
-        val (lin6, curve6) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(6.0)
-        val (lin9, curve9) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(9.0)
-        val (lin12, curve12) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(12.0)
-
-        assertEquals(0f, curve1, 0.001f)
-        assertTrue(curve1 < curve3 && curve3 < curve6 && curve6 < curve9 && curve9 < curve12)
-        // Convex slow ramp: at UV 6 (~mid-scale), curve is gentler than linear
-        assertTrue(curve6 < lin6)
-        assertEquals(1f, lin12, 0.001f)
-        assertEquals(1f, curve12, 0.001f)
-
-        // Unknown / negative / NaN UV safely falls back to calm UV 3.0
-        val (_, fallbackNeg) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(-1.0)
-        val (_, fallbackNan) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.computeUvProgression(Double.NaN)
-        assertEquals(curve3, fallbackNeg, 0.001f)
-        assertEquals(curve3, fallbackNan, 0.001f)
-
-        // Molten floor stays warm crimson-orange (never black) and core ignites white-gold
-        val (lowR, lowG, _) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.mapMoltenHeatToRgb(0f, 0f)
-        val (hiR, hiG, hiB) = com.crowinnovations.skypulseweather.ui.components.SolarBitmapRenderer.mapMoltenHeatToRgb(1.20f, 1.0f)
-        assertTrue(lowR > 0.75f && lowG > 0.20f)
-        assertTrue(hiR >= 0.99f && hiG >= 0.95f && hiB >= 0.85f)
-
-        // Verify sun stage geometry stays strictly within bounds across all widget sizes & top time states
-        val sizes = listOf(72f to 72f, 180f to 84f, 180f to 180f, 320f to 190f, 408f to 260f, 408f to 360f)
-        for ((w, h) in sizes) {
-            for (topFrac in listOf(0f, 0.22f, 0.38f)) {
-                val (sx, sy, sr) = com.crowinnovations.skypulseweather.widget.WidgetBitmapRenderer.computeSunStageGeometry(
-                    w = w,
-                    h = h,
-                    topReservedFraction = topFrac,
-                    maxStageBottomFraction = 0.64f,
-                    uvCurve = 0.8f
+    fun celestialTimeResolverHandlesEasternSunriseSunsetAndGlobalTimezonesAccurately() {
+        val detroitLoc = com.crowinnovations.skypulseweather.domain.SavedLocation(
+            id = 7L,
+            name = "Detroit, MI",
+            subtitle = "Michigan",
+            latitude = 42.3314,
+            longitude = -83.0458,
+            countryCode = "US"
+        )
+        val staleNightCachedSnap = WeatherSnapshot(
+            locationId = 7L,
+            cacheCellKey = "42.33,-83.05",
+            currentTempCelsius = 4.0,
+            feelsLikeCelsius = 1.5,
+            highCelsius = 7.8,
+            lowCelsius = 1.8,
+            precipProbability = 20,
+            humidityPercent = 82,
+            windMph = 5.0,
+            uvIndex = 0.0,
+            weatherCode = 0,
+            isDay = false, // Stale pre-sunrise cache
+            conditionLabel = "Clear",
+            cloudCoverPercent = 10,
+            hourly = emptyList(),
+            daily = listOf(
+                DailyForecastItem(
+                    isoDate = "2026-11-29",
+                    dayLabel = "Today",
+                    shortDayLabel = "Sun",
+                    highCelsius = 7.8,
+                    lowCelsius = 1.8,
+                    precipProbability = 20,
+                    weatherCode = 0,
+                    sunriseIso = "2026-11-29T07:48",
+                    sunsetIso = "2026-11-29T17:02"
+                ),
+                DailyForecastItem(
+                    isoDate = "2026-11-30",
+                    dayLabel = "Mon",
+                    shortDayLabel = "Mon",
+                    highCelsius = 4.4,
+                    lowCelsius = 0.0,
+                    precipProbability = 30,
+                    weatherCode = 1,
+                    sunriseIso = "2026-11-30T07:49",
+                    sunsetIso = "2026-11-30T17:01"
                 )
-                assertTrue(sr >= 9f)
-                assertTrue(sx - sr >= 0f && sx + sr <= w)
-                assertTrue(sy - sr >= h * topFrac - 0.5f)
-            }
-        }
+            ),
+            alerts = emptyList(),
+            timezoneId = "America/Detroit",
+            fetchedAtMillis = 1_000L,
+            forecastFetchedAtMillis = 1_000L,
+            alertsFetchedAtMillis = 1_000L
+        )
+
+        // 1. Before sunrise in Eastern Time (07:30 AM EST) -> Moon + Today's Sunrise
+        val t0730 = java.time.ZonedDateTime.of(2026, 11, 29, 7, 30, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+        val (snap0730, cel0730) = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.applyLiveSolarState(
+            snapshot = staleNightCachedSnap,
+            location = detroitLoc,
+            nowMillis = t0730,
+            is24Hour = false
+        )
+        assertFalse(snap0730.isDay)
+        assertEquals(com.crowinnovations.skypulseweather.domain.SolarPhase.NIGHT, cel0730.solarPhase)
+        assertEquals("Sunrise: 7:48 AM", cel0730.nextSolarEventLabel)
+
+        // 2. 08:00 AM EST (12 mins after 7:48 AM sunrise) -> Sun (overrides stale cache!) + Sunset
+        val t0800 = java.time.ZonedDateTime.of(2026, 11, 29, 8, 0, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+        val (snap0800, cel0800) = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.applyLiveSolarState(
+            snapshot = staleNightCachedSnap,
+            location = detroitLoc,
+            nowMillis = t0800,
+            is24Hour = false
+        )
+        assertTrue(snap0800.isDay)
+        assertEquals("Sunny", snap0800.conditionLabel)
+        assertEquals(com.crowinnovations.skypulseweather.domain.SolarPhase.SUNRISE, cel0800.solarPhase)
+        assertTrue(cel0800.twilightIntensity > 0.5f)
+        assertEquals("Sunset: 5:02 PM", cel0800.nextSolarEventLabel)
+
+        // 3. 05:10 PM EST (after 5:02 PM sunset) -> Moon + Tomorrow's Sunrise (never past sunset!)
+        val t1710 = java.time.ZonedDateTime.of(2026, 11, 29, 17, 10, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+        val (_, cel1710) = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.applyLiveSolarState(
+            snapshot = staleNightCachedSnap.copy(isDay = true, conditionLabel = "Sunny"),
+            location = detroitLoc,
+            nowMillis = t1710,
+            is24Hour = false
+        )
+        assertFalse(cel1710.isDay)
+        assertEquals(com.crowinnovations.skypulseweather.domain.SolarPhase.NIGHT, cel1710.solarPhase)
+        assertEquals("Sunrise: 7:49 AM", cel1710.nextSolarEventLabel)
+        assertEquals("Waning Gibbous", cel1710.moonPhase.phaseName)
+        assertFalse(cel1710.moonPhase.isWaxing)
+
+        // 4. Astronomical fallback (without API sunriseIso/sunsetIso) across global timezones at 08:00 AM EST (13:00 UTC)
+        val noApiDaily = emptyList<DailyForecastItem>()
+        val detroitAstro = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap.copy(daily = noApiDaily),
+            location = detroitLoc,
+            nowMillis = t0800,
+            is24Hour = false
+        )
+        assertTrue(detroitAstro.isDay)
+        assertTrue(detroitAstro.nextSolarEventLabel.startsWith("Sunset: 5:0"))
+
+        // Honolulu at 13:00 UTC = 03:00 AM HST -> Night + Sunrise
+        val honoluluAstro = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap.copy(cacheCellKey = "21.31,-157.86", timezoneId = "Pacific/Honolulu", daily = noApiDaily),
+            nowMillis = t0800,
+            is24Hour = false
+        )
+        assertFalse(honoluluAstro.isDay)
+        assertTrue(honoluluAstro.nextSolarEventLabel.startsWith("Sunrise: 6:"))
+
+        // London at 13:00 UTC = 01:00 PM GMT -> Day + Sunset
+        val londonAstro = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap.copy(cacheCellKey = "51.51,-0.13", timezoneId = "Europe/London", daily = noApiDaily),
+            nowMillis = t0800,
+            is24Hour = false
+        )
+        assertTrue(londonAstro.isDay)
+        assertTrue(londonAstro.nextSolarEventLabel.startsWith("Sunset: 3:"))
+
+        // Tokyo at 13:00 UTC = 10:00 PM JST -> Night + Next Morning's Sunrise
+        val tokyoAstro = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap.copy(cacheCellKey = "35.68,139.65", timezoneId = "Asia/Tokyo", daily = noApiDaily),
+            nowMillis = t0800,
+            is24Hour = false
+        )
+        assertFalse(tokyoAstro.isDay)
+        assertTrue(tokyoAstro.nextSolarEventLabel.startsWith("Sunrise: 6:"))
+
+        // 5. Verify Sunrise -> Solar Noon -> Sunset elevation arc & horizon emergence/immersion geometry
+        val tSunrise = java.time.ZonedDateTime.of(2026, 11, 29, 7, 48, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+        val tNoon = java.time.ZonedDateTime.of(2026, 11, 29, 12, 25, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+        val tNearSunset = java.time.ZonedDateTime.of(2026, 11, 29, 17, 0, 0, 0, java.time.ZoneId.of("America/Detroit"))
+            .toInstant().toEpochMilli()
+
+        val celSunrise = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap,
+            location = detroitLoc,
+            nowMillis = tSunrise
+        )
+        val celNoon = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap,
+            location = detroitLoc,
+            nowMillis = tNoon
+        )
+        val celNearSunset = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.resolveForSnapshot(
+            snapshot = staleNightCachedSnap,
+            location = detroitLoc,
+            nowMillis = tNearSunset
+        )
+
+        assertEquals(0f, celSunrise.dayProgress, 0.01f)
+        assertEquals(0f, celSunrise.solarElevation, 0.01f)
+        assertEquals(0.50f, celNoon.dayProgress, 0.02f)
+        assertTrue(celNoon.solarElevation > 0.99f)
+        assertTrue(celNearSunset.dayProgress > 0.99f)
+        assertTrue(celNearSunset.solarElevation < 0.06f)
+
+        val posRise = com.crowinnovations.skypulseweather.ui.components.SolarSkyRenderer.computeSolarArcPosition(
+            w = 406f,
+            h = 321f,
+            dayProgress = celSunrise.dayProgress,
+            solarElevation = celSunrise.solarElevation,
+            topReservedFraction = 0.12f,
+            horizonFraction = 0.70f
+        )
+        val posNoon = com.crowinnovations.skypulseweather.ui.components.SolarSkyRenderer.computeSolarArcPosition(
+            w = 406f,
+            h = 321f,
+            dayProgress = celNoon.dayProgress,
+            solarElevation = celNoon.solarElevation,
+            topReservedFraction = 0.12f,
+            horizonFraction = 0.70f
+        )
+        val posSet = com.crowinnovations.skypulseweather.ui.components.SolarSkyRenderer.computeSolarArcPosition(
+            w = 406f,
+            h = 321f,
+            dayProgress = celNearSunset.dayProgress,
+            solarElevation = celNearSunset.solarElevation,
+            topReservedFraction = 0.12f,
+            horizonFraction = 0.70f
+        )
+
+        // At sunrise & sunset, sun sits on the horizon (larger Y) and arcs from East -> High Noon -> West
+        assertTrue(posRise.sunY > posNoon.sunY + 80f)
+        assertTrue(posSet.sunY > posNoon.sunY + 75f)
+        assertTrue((posRise.sunY - posRise.coreRadius) < posRise.horizonY) // Upper disc peeks above horizon!
+        assertTrue(posRise.sunX < posNoon.sunX && posNoon.sunX < posSet.sunX)
+    }
+
+    @Test
+    fun skyConditionReconcilerFixesHighCirrusOvercastAndFusesNwsGridForecast() {
+        // 1. High-cirrus case: Open-Meteo wmo=3 (81% high cirrus, 0% low clouds, 263 W/m² direct sun)
+        //    + NWS LWX/97,71 (Washington, DC) reporting "Mostly Sunny" (/sct)
+        val nwsMostlySunny = com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+            startTime = "2026-11-29T10:00:00-05:00",
+            endTime = "2026-11-29T11:00:00-05:00",
+            isDaytime = true,
+            temperature = 49.0,
+            probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(1.0),
+            icon = "https://api.weather.gov/icons/land/day/sct?size=small",
+            shortForecast = "Mostly Sunny"
+        )
+        val dcWithNws = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 81,
+            cloudCoverLow = 0,
+            directRadiationWm2 = 263.0,
+            shortwaveRadiationWm2 = 342.0,
+            nwsPeriod = nwsMostlySunny
+        )
+        assertEquals(1, dcWithNws.weatherCode)
+        assertEquals("Mostly sunny", dcWithNws.conditionLabel)
+        assertEquals(WeatherCondition.PARTLY_CLOUDY_DAY, WeatherCondition.fromWmo(dcWithNws.weatherCode, true))
+
+        // 2. Even without NWS (international or NWS timeout), radiation + low-cloud physics upgrades wmo=3 -> Mostly sunny
+        val dcPhysicsOnly = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 81,
+            cloudCoverLow = 0,
+            directRadiationWm2 = 263.0,
+            shortwaveRadiationWm2 = 342.0,
+            nwsPeriod = null
+        )
+        assertEquals(1, dcPhysicsOnly.weatherCode)
+        assertEquals("Mostly sunny", dcPhysicsOnly.conditionLabel)
+
+        // 3. True opaque low-stratus overcast (low=100%, directRadiation=0.0) stays overcast
+        val opaqueOvercast = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 100,
+            cloudCoverLow = 100,
+            directRadiationWm2 = 0.0,
+            shortwaveRadiationWm2 = 45.0,
+            nwsPeriod = null
+        )
+        assertEquals(3, opaqueOvercast.weatherCode)
+        assertEquals("Overcast", opaqueOvercast.conditionLabel)
+
+        // 4. Low-PoP NWS "Slight Chance Light Rain" (20%) with /sct icon stays Partly sunny instead of pouring rain
+        val nwsSlightChance = com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+            startTime = "2026-11-29T10:00:00-08:00",
+            endTime = "2026-11-29T11:00:00-08:00",
+            isDaytime = true,
+            probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(20.0),
+            icon = "https://api.weather.gov/icons/land/day/sct?size=small",
+            shortForecast = "Slight Chance Light Rain"
+        )
+        val slightChanceReconciled = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 70,
+            cloudCoverLow = 30,
+            directRadiationWm2 = 110.0,
+            nwsPeriod = nwsSlightChance
+        )
+        assertEquals(2, slightChanceReconciled.weatherCode)
+        assertEquals("Partly sunny", slightChanceReconciled.conditionLabel)
+
+        // 5. Strict SSRF allowlist on NWS gridpoint URLs
+        assertEquals(
+            "https://api.weather.gov/gridpoints/LWX/96,93/forecast/hourly",
+            com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.validateNwsEndpointUrl(
+                "https://api.weather.gov/gridpoints/LWX/96,93/forecast/hourly"
+            )
+        )
+        assertEquals(
+            null,
+            com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.validateNwsEndpointUrl(
+                "https://evil.example.com/gridpoints/LWX/96,93/forecast/hourly"
+            )
+        )
     }
 }

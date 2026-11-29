@@ -41,21 +41,20 @@ object LunarPhaseCalculator {
         val m = norm360(357.5291092 + 35999.0502909 * t - 0.0001536 * t2)
         val mp = norm360(134.9633964 + 477198.8675055 * t + 0.0087414 * t2)
 
-        // True selenocentric phase angle i (unsigned 0..180 degrees: 0 = Full Moon, 180 = New Moon)
-        val rawSignedPhase = 180.0 - d -
-            6.289 * sin(degToRad(mp)) +
-            2.100 * sin(degToRad(m)) -
-            1.274 * sin(degToRad(2.0 * d - mp)) -
-            0.658 * sin(degToRad(2.0 * d)) -
-            0.214 * sin(degToRad(2.0 * mp)) -
-            0.110 * sin(degToRad(d))
-        val phaseAngle = abs(rawSignedPhase).safeClamp(0.0, 180.0)
+        // True selenocentric elongation corrected for lunar & solar equation of center (0..360 deg: 0 = New, 180 = Full)
+        val trueElongation = norm360(
+            d +
+                6.289 * sin(degToRad(mp)) -
+                2.100 * sin(degToRad(m)) +
+                1.274 * sin(degToRad(2.0 * d - mp)) +
+                0.658 * sin(degToRad(2.0 * d)) +
+                0.214 * sin(degToRad(2.0 * mp)) +
+                0.110 * sin(degToRad(d))
+        )
+        val waxing = trueElongation < 180.0
+        val phaseAngle = abs(180.0 - trueElongation).safeClamp(0.0, 180.0)
 
         val illum = ((1.0 + cos(degToRad(phaseAngle))) / 2.0).safeClamp(0.0, 1.0)
-        val waxing = d < 180.0
-
-        // True elongation corrected for eccentricity (0..360 -> 0..1 cycle)
-        val trueElongation = norm360(if (waxing) (180.0 - phaseAngle) else (180.0 + phaseAngle))
         val cycle = (trueElongation / 360.0).safeClamp(0.0, 1.0)
 
         val label = when {
