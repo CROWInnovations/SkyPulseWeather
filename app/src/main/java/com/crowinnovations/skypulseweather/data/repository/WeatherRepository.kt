@@ -85,6 +85,7 @@ class WeatherRepository @Inject constructor(
     )
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val seedMutex = Mutex()
     private val cellMutexes = ConcurrentHashMap<String, Mutex>()
     private val nwsGridCache = ConcurrentHashMap<String, NwsGridEndpoints>()
     private val reconciledLocationIds = ConcurrentHashMap.newKeySet<Long>()
@@ -101,24 +102,26 @@ class WeatherRepository @Inject constructor(
         }
 
     suspend fun ensureInitialSeedIfNeeded() = withContext(Dispatchers.IO) {
-        if (!prefsRepository.isInitialSeedDone()) {
-            val existing = weatherDao.getLocationsOnce()
-            if (existing.isEmpty()) {
-                val id = weatherDao.insertLocation(
-                    SavedLocationEntity(
-                        name = "Washington, DC",
-                        subtitle = "US ZIP 20001 · District of Columbia",
-                        latitude = 38.9072,
-                        longitude = -77.0369,
-                        zipCode = "20001",
-                        countryCode = "US",
-                        isGps = false,
-                        sortOrder = 0
+        seedMutex.withLock {
+            if (!prefsRepository.isInitialSeedDone()) {
+                val existing = weatherDao.getLocationsOnce()
+                if (existing.isEmpty()) {
+                    val id = weatherDao.insertLocation(
+                        SavedLocationEntity(
+                            name = "Washington, DC",
+                            subtitle = "US ZIP 20001 · District of Columbia",
+                            latitude = 38.9072,
+                            longitude = -77.0369,
+                            zipCode = "20001",
+                            countryCode = "US",
+                            isGps = false,
+                            sortOrder = 0
+                        )
                     )
-                )
-                prefsRepository.setActiveLocationId(id)
+                    prefsRepository.setActiveLocationId(id)
+                }
+                prefsRepository.markInitialSeedDone()
             }
-            prefsRepository.markInitialSeedDone()
         }
     }
 
@@ -680,8 +683,11 @@ class WeatherRepository @Inject constructor(
             precipitationMm = current?.precipitation ?: 0.0,
             cloudCoverTotal = current?.cloudCover ?: -1,
             cloudCoverLow = current?.cloudCoverLow ?: -1,
+            cloudCoverMid = current?.cloudCoverMid ?: -1,
+            cloudCoverHigh = current?.cloudCoverHigh ?: -1,
             directRadiationWm2 = current?.directRadiation ?: -1.0,
             shortwaveRadiationWm2 = current?.shortwaveRadiation ?: -1.0,
+            diffuseRadiationWm2 = current?.diffuseRadiation ?: -1.0,
             nwsPeriod = currentNwsPeriod
         )
 
@@ -719,8 +725,11 @@ class WeatherRepository @Inject constructor(
                         isDay = isDayHour,
                         cloudCoverTotal = hourlyDto.cloudCover.getOrNull(i) ?: -1,
                         cloudCoverLow = hourlyDto.cloudCoverLow.getOrNull(i) ?: -1,
+                        cloudCoverMid = hourlyDto.cloudCoverMid.getOrNull(i) ?: -1,
+                        cloudCoverHigh = hourlyDto.cloudCoverHigh.getOrNull(i) ?: -1,
                         directRadiationWm2 = hourlyDto.directRadiation.getOrNull(i) ?: -1.0,
                         shortwaveRadiationWm2 = hourlyDto.shortwaveRadiation.getOrNull(i) ?: -1.0,
+                        diffuseRadiationWm2 = hourlyDto.diffuseRadiation.getOrNull(i) ?: -1.0,
                         nwsPeriod = slotNws
                     ).weatherCode
                 }
@@ -734,7 +743,7 @@ class WeatherRepository @Inject constructor(
                     weatherCode = slotCode,
                     isDay = isDayHour
                 )
-                if (hourlyItems.size >= 24) break
+                if (hourlyItems.size >= 30) break
             }
         }
 

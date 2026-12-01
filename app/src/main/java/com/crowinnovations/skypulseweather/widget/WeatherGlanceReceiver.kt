@@ -6,6 +6,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
+import com.crowinnovations.skypulseweather.domain.WidgetForecastMode
 import com.crowinnovations.skypulseweather.domain.safeClamp
 import com.crowinnovations.skypulseweather.sync.WeatherSyncWorker
 import dagger.hilt.android.EntryPointAccessors
@@ -63,7 +65,7 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
             val pendingResult = goAsync()
             val appContext = context.applicationContext
             val targetOffset = intent.getIntExtra(WeatherWidgetPublisher.EXTRA_TARGET_OFFSET, 0)
-                .safeClamp(0, 5)
+                .safeClamp(0, UserPreferencesRepository.MAX_WIDGET_SCROLL_OFFSET)
             receiverScope.launch {
                 try {
                     val entryPoint = EntryPointAccessors.fromApplication(
@@ -72,6 +74,32 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
                     )
                     entryPoint.prefsRepository().setWidgetForecastDayOffset(targetOffset)
                     WeatherWidgetPublisher.publishAll(appContext, explicitScrollOffset = targetOffset)
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+            return
+        }
+
+        if (action == WeatherWidgetPublisher.ACTION_SET_FORECAST_MODE) {
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            val rawMode = intent.getStringExtra(WeatherWidgetPublisher.EXTRA_FORECAST_MODE)
+            val targetMode = runCatching {
+                WidgetForecastMode.valueOf(rawMode ?: WidgetForecastMode.TEN_DAY.name)
+            }.getOrDefault(WidgetForecastMode.TEN_DAY)
+            receiverScope.launch {
+                try {
+                    val entryPoint = EntryPointAccessors.fromApplication(
+                        appContext,
+                        WidgetEntryPoint::class.java
+                    )
+                    entryPoint.prefsRepository().setWidgetForecastMode(targetMode)
+                    WeatherWidgetPublisher.publishAll(
+                        appContext,
+                        explicitScrollOffset = 0,
+                        explicitForecastMode = targetMode
+                    )
                 } finally {
                     pendingResult.finish()
                 }

@@ -8,6 +8,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.acos
@@ -36,6 +37,7 @@ data class LiveCelestialState(
     val isDay: Boolean,
     val solarPhase: SolarPhase,
     val twilightIntensity: Float,
+    val horizonVisibility: Float = 0f,  // 1.0 during Sunrise/Sunset horizon windows, smoothly 0.0 at midday/night
     val dayProgress: Float = 0.5f,      // 0.0 = Sunrise, 0.5 = Solar Noon, 1.0 = Sunset
     val solarElevation: Float = 1.0f,   // 0.0 = Horizon (rising/setting), 1.0 = Midday zenith
     val nextSolarEventLabel: String,
@@ -196,6 +198,24 @@ object CelestialTimeResolver {
     }
 
     /**
+     * Smoothly activates Sunrise & Sunset Horizon Scenes (`1.0f`) when the sun is near the
+     * dawn/dusk horizon (`solarElevation <= 0.38f`, ~first/last 50 mins of daylight) and fades
+     * smoothly (`1.0f -> 0.0f`) across `0.38f .. 0.54f` (~50–83 mins) into open midday sky.
+     */
+    fun computeSunriseSunsetHorizonVisibility(solarElevation: Float, isDay: Boolean = true): Float {
+        if (!isDay) return 0f
+        val elev = solarElevation.safeClamp(0f, 1f)
+        return when {
+            elev <= 0.38f -> 1f
+            elev >= 0.54f -> 0f
+            else -> {
+                val t = ((elev - 0.38f) / (0.54f - 0.38f)).safeClamp(0f, 1f)
+                (1f - t * t * (3f - 2f * t)).safeClamp(0f, 1f)
+            }
+        }
+    }
+
+    /**
      * Resolves live Sun/Moon state, Sunrise/Sunset golden-hour phase, and the next upcoming
      * `Sunrise: <time>` or `Sunset: <time>` display string for `snapshot` at `nowMillis`.
      *
@@ -289,10 +309,13 @@ object CelestialTimeResolver {
                     else -> SolarPhase.DAY to 0f
                 }
 
+                val horizonVis = computeSunriseSunsetHorizonVisibility(elevation)
+
                 LiveCelestialState(
                     isDay = true,
                     solarPhase = phase,
                     twilightIntensity = intensity,
+                    horizonVisibility = horizonVis,
                     dayProgress = rawProgress,
                     solarElevation = elevation,
                     nextSolarEventLabel = "Sunset: ${formatLocalEventTime(todaySunset, is24Hour)}",
@@ -337,15 +360,45 @@ object CelestialTimeResolver {
             nowMillis = nowMillis,
             is24Hour = is24Hour
         )
-        if (snapshot.isDay == state.isDay) {
+        val nowLocalHour = Instant.ofEpochMilli(nowMillis)
+            .atZone(state.zoneId)
+            .toLocalDateTime()
+            .truncatedTo(ChronoUnit.HOURS)
+
+        val liveHourly = if (snapshot.hourly.isEmpty()) {
+            emptyList()
+        } else {
+            val remaining = snapshot.hourly.filter { item ->
+                val parsed = runCatching { LocalDateTime.parse(item.isoTime) }.getOrNull()
+                parsed == null || !parsed.isBefore(nowLocalHour)
+            }
+            val effective = (if (remaining.isNotEmpty()) remaining else snapshot.hourly).take(24)
+            val hourFmt = DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h a", Locale.US)
+            effective.mapIndexed { idx, item ->
+                if (idx == 0) {
+                    if (item.displayHour != "Now") item.copy(displayHour = "Now") else item
+                } else {
+                    val parsed = runCatching { LocalDateTime.parse(item.isoTime) }.getOrNull()
+                    val formatted = parsed?.format(hourFmt) ?: item.displayHour
+                    if (formatted != item.displayHour) item.copy(displayHour = formatted) else item
+                }
+            }
+        }
+
+        if (snapshot.isDay == state.isDay && liveHourly == snapshot.hourly) {
             return snapshot to state
         }
-        val adjustedConditionLabel = WeatherCondition.descriptionFromWmo(snapshot.weatherCode, state.isDay)
+        val adjustedConditionLabel = if (snapshot.isDay == state.isDay) {
+            snapshot.conditionLabel
+        } else {
+            WeatherCondition.descriptionFromWmo(snapshot.weatherCode, state.isDay)
+        }
         val adjustedUv = if (!state.isDay) 0.0 else snapshot.uvIndex
         val updatedSnapshot = snapshot.copy(
             isDay = state.isDay,
             conditionLabel = adjustedConditionLabel,
-            uvIndex = adjustedUv
+            uvIndex = adjustedUv,
+            hourly = liveHourly
         )
         return updatedSnapshot to state
     }

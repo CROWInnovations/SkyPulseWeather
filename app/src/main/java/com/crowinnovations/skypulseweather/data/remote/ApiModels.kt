@@ -23,8 +23,11 @@ data class OpenMeteoCurrentDto(
     @SerialName("weather_code") val weatherCode: Int = 0,
     @SerialName("cloud_cover") val cloudCover: Int = -1,
     @SerialName("cloud_cover_low") val cloudCoverLow: Int = -1,
+    @SerialName("cloud_cover_mid") val cloudCoverMid: Int = -1,
+    @SerialName("cloud_cover_high") val cloudCoverHigh: Int = -1,
     @SerialName("direct_radiation") val directRadiation: Double = -1.0,
     @SerialName("shortwave_radiation") val shortwaveRadiation: Double = -1.0,
+    @SerialName("diffuse_radiation") val diffuseRadiation: Double = -1.0,
     @SerialName("wind_speed_10m") val windSpeed10m: Double = -1.0,
     @SerialName("relative_humidity_2m") val relativeHumidity2m: Int = 0,
     @SerialName("uv_index") val uvIndex: Double = -1.0
@@ -38,8 +41,11 @@ data class OpenMeteoHourlyDto(
     @SerialName("weather_code") val weatherCode: List<Int?> = emptyList(),
     @SerialName("cloud_cover") val cloudCover: List<Int?> = emptyList(),
     @SerialName("cloud_cover_low") val cloudCoverLow: List<Int?> = emptyList(),
+    @SerialName("cloud_cover_mid") val cloudCoverMid: List<Int?> = emptyList(),
+    @SerialName("cloud_cover_high") val cloudCoverHigh: List<Int?> = emptyList(),
     @SerialName("direct_radiation") val directRadiation: List<Double?> = emptyList(),
     @SerialName("shortwave_radiation") val shortwaveRadiation: List<Double?> = emptyList(),
+    @SerialName("diffuse_radiation") val diffuseRadiation: List<Double?> = emptyList(),
     @SerialName("is_day") val isDay: List<Int?> = emptyList()
 )
 

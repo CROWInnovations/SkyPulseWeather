@@ -1,6 +1,6 @@
-# SkyPulse Weather v2.0.8 — Architecture & Widget Touch Specification
+# SkyPulse Weather v2.1.0 — Architecture & Widget Touch Specification
 
-This document defines the exact, verified architecture of **SkyPulse Weather `v2.0.8` (`versionCode = 24`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & 10-Day Slider System** so future updates never regress upper-widget click access or 10-day horizontal swiping.
+This document defines the exact, verified architecture of **SkyPulse Weather `v2.1.0` (`versionCode = 26`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & Toggleable Hourly / 10-Day Slider System** so future updates never regress upper-widget click access or popup-free horizontal swiping.
 
 ---
 
@@ -25,11 +25,11 @@ Root Box (NO .clickable — background sky Image only)
       │         ├── City/State + Refresh ("↻" -> ACTION_REFRESH_WIDGET)
       │         └── Temperature, Moon/Sky Stage, H/L, Feels Like, Humidity, Wind, UV
       │
-      └── ZONE 2: Bottom 10-Day Forecast Slider Strip (Sibling BELOW Zone 1)
+      └── ZONE 2: Bottom Hourly / 10-Day Forecast Slider Strip (Sibling BELOW Zone 1)
            └── Column (fillMaxWidth, NO .clickable!)
-                ├── Balanced Header: Sunrise/Sunset (Start) · "10-Day Forecast" (Center) · "Next 5 ›" (End)
+                ├── Single-Row Header: Sunrise/Sunset (Start) · [Hourly]  [10-Day] (Center, 8dp apart) · [Next 5 ›] (End)
                 ├── Optional subtle divider + backing Box (hidden cleanly at 100% transparency)
-                ├── AndroidRemoteViews(swipeTenDayStripRv)     <-- Isolated 10-day ListView
+                ├── AndroidRemoteViews(swipeTenDayStripRv)     <-- Isolated 1.0x ListView (Hourly or 10-Day)
                 └── Centered bottom "⇄" indicator (equal vertical spacing above & below)
 ```
 
@@ -102,12 +102,13 @@ All four components below must remain intact together:
 
 ---
 
-## 4. Unified Photographic Solar Arc, Celestial Engine & Balanced 10-Day Widget Header (`v2.0.8`)
+## 4. Unified Photographic Solar Arc, 3D Sunrise/Sunset Horizon Scenes & Balanced 10-Day Widget Header (`v2.0.9`)
 
-- **Resolver (`domain/CelestialTime.kt`) & Renderer (`ui/components/SolarSkyRenderer.kt`)**:
+- **Resolver (`domain/CelestialTime.kt`) & Renderers (`ui/components/SolarSkyRenderer.kt`, `ui/components/HorizonSceneRenderer.kt`)**:
   - Combines Open-Meteo localized `daily.sunrise` & `daily.sunset` timestamps with NOAA Astronomical Solar Position equations (`90.833°` zenith) in each location's own IANA timezone (`ZoneId.of(timezoneId)`).
   - Extracts a seamless inverse-`SCREEN` photographic sun sprite directly from `R.drawable.sky_sunny_clear_3d` so both Full Screen (`SkyBackdrop`) and Home-Screen Widgets (`WidgetBitmapRenderer`) render the exact same photographic white-hot core, golden-peach aureole, and diagonal sunbeams.
-  - Computes continuous `dayProgress` (`0.0` Sunrise -> `0.5` Solar Noon -> `1.0` Sunset) and `solarElevation` so the sun rises up out of the dawn horizon, climbs to its midday apex, and descends into the sunset horizon (`horizonFraction = 0.402f` above the Hourly Forecast card on portrait Full Screen; aligned to the top of the 10-Day Forecast bar on expanded widgets).
+  - Computes continuous `dayProgress` (`0.0` Sunrise -> `0.5` Solar Noon -> `1.0` Sunset), `solarElevation`, and `horizonVisibility` (`computeSunriseSunsetHorizonVisibility`: `1.0f` during dawn/dusk `solarElevation <= 0.38f`, smoothstep fade `0.38f..0.54f` to `0.0f` at midday and `0.0f` at night).
+  - Shared **`SUNRISE & SUNSET HORIZON`** setting (`HorizonScene`: `Off`, `Mountain` Default, `Beach`, `Prairie`, `Statue of Liberty`) renders alpha-extracted 3D landscapes in front of the rising/setting Sun across both Full Screen and Home-Screen Widgets—including a slow, gentle rhythmic ocean wave & wet-sand swash cycle passing behind the foreground wooden & striped beach chair on `Beach`, rolling golden hills on `Prairie`, and Lady Liberty off to the right with the Sun setting/rising beyond the New York City skyline on `Statue of Liberty`.
   - Dynamically evaluates `isDay`, evening/night `LunarPhaseCalculator` true selenocentric elongation, and upcoming `Sunrise: <time>` / `Sunset: <time>` (showing today's `Sunset: <time>` after actual sunrise and the next `Sunrise: <time>` after actual sunset), paired with 15-minute daytime arc & sunrise/sunset `AlarmManager.setWindow` widget transitions.
 - **Expanded Widget 10-Day Header & Equalized `"⇄"` Footer (`WeatherGlanceWidget.kt`, `WidgetBitmapRenderer.kt`)**:
   - Header row aligns `Sunrise: <time>` / `Sunset: <time>` on the left, centers `"10-Day Forecast"`, and keeps `"Next 5 ›"` / `"‹ First 5"` on the right (`autoFitBalancedTenDayHeaderSp`).
@@ -115,11 +116,12 @@ All four components below must remain intact together:
 
 ---
 
-## 5. Authoritative NOAA/NWS Gridpoint & Solar-Radiation Sky Reconciliation (`v2.0.8`)
+## 5. Multi-Altitude Cloud Opacity, Direct-vs-Diffuse Sky Reconciliation & 3D Cloud Rendering (`v2.0.9`)
 
 - **Reconciler (`domain/SkyConditionReconciler.kt`) & Repository (`data/repository/WeatherRepository.kt`)**:
-  - Concurrently fetches official U.S. **NOAA / National Weather Service (`api.weather.gov`)** 2.5 km NDFD gridded `forecastHourly` and `forecast` periods (with strict `https://api.weather.gov/gridpoints/...` SSRF host validation and per-cell endpoint caching) alongside Open-Meteo `cloud_cover_low`, `direct_radiation`, and `shortwave_radiation`.
-  - Upgrades Open-Meteo high/mid-deck `WMO 3` (`Overcast`) false positives to `Mostly sunny` (`WMO 1`) or `Partly sunny` (`WMO 2`) whenever direct sunlight (`direct_radiation >= 75–165+ W/m²`), diffuse daylight transmission (`shortwave_radiation >= 135–160+ W/m²` with `cloud_cover_low <= 38%`), or official NWS sky conditions (`Sunny`, `Mostly Sunny`, `Partly Sunny`, `Mostly Cloudy` `/bkn`) indicate broken/sunlit clouds rather than opaque low stratus, while rendering true daytime `OVERCAST` with a natural silver-slate daylight sky instead of dark night/storm clouds.
+  - Concurrently fetches official U.S. **NOAA / National Weather Service (`api.weather.gov`)** 2.5 km NDFD gridded `forecastHourly` and `forecast` periods (with strict `https://api.weather.gov/gridpoints/...` SSRF host validation and per-cell endpoint caching) alongside Open-Meteo `cloud_cover`, `cloud_cover_low`, `cloud_cover_mid`, `cloud_cover_high`, `direct_radiation`, `shortwave_radiation`, and `diffuse_radiation`.
+  - Computes random-overlap opaque cloud fraction `computeOpaqueLowMidCloudPct(cloudCoverLow, cloudCoverMid)` and `computeDirectBeamRatio(direct, shortwave, diffuse)` so optically thick mid-level altostratus or low stratus (`direct / shortwave < 0.18`) stay true `Cloudy` / `Overcast` (`WMO 3`) and are never falsely downgraded to `Sunny` by diffuse grey-sky shortwave light, while genuine sunbeams breaking through substantial low/mid cumulus (`direct >= 65–95+ W/m²` & `ratio >= 0.24–0.30`) resolve accurately to **Cloudy-Yet-Sunny** (`WMO 2`, `50%–78%` cloud cover).
+  - Preserves underlying 3D cumulus (`sky_partly_sunny_3d`) and daylight-lifted overcast (`sky_cloudy_3d`) photography via calibrated `backdropOpacity` + opaque-core 3D cloud banks (`LunarBitmapRenderer` `opacityBoost` + vertical self-shadowing) across both Full Screen and Home-Screen Widgets.
 
 ---
 

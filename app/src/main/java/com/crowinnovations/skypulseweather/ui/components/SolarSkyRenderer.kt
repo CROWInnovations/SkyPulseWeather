@@ -302,6 +302,8 @@ object SolarSkyRenderer {
 
     /**
      * Step 1 (drawn beneath readability scrim): Dynamic daytime sky gradient & dawn/dusk horizon glow.
+     * Supports `backdropOpacity` (`0.0f..1.0f`) so partly-sunny / cloudy-yet-sunny scenes preserve
+     * the underlying 3D cumulus photography (`sky_partly_sunny_3d`) instead of wiping it out!
      */
     fun drawDaylightSkyBackdrop(
         canvas: Canvas,
@@ -310,8 +312,12 @@ object SolarSkyRenderer {
         dayProgress: Float,
         solarElevation: Float,
         pos: SolarArcPosition,
-        sunIntensityScale: Float = 1.0f
+        sunIntensityScale: Float = 1.0f,
+        backdropOpacity: Float = 1.0f,
+        suppressLeftPhotoSunFlare: Boolean = false
     ) {
+        val op = backdropOpacity.safeClamp(0f, 1f)
+        if (op <= 0.01f) return
         val p = dayProgress.safeClamp(0f, 1f)
         val elev = solarElevation.safeClamp(0f, 1f)
         val isMorning = p < 0.5f
@@ -329,21 +335,32 @@ object SolarSkyRenderer {
         val twilightLowerMid = if (isMorning) Color.parseColor("#DA8B6D") else Color.parseColor("#CF6A3B")
         val twilightBot = if (isMorning) Color.parseColor("#FBC27D") else Color.parseColor("#F58236")
 
-        val skyTop = lerpColor(middayTop, twilightTop, horizonWarmth)
-        val skyUpperMid = lerpColor(middayUpperMid, twilightUpperMid, horizonWarmth)
-        val skyLowerMid = lerpColor(middayLowerMid, twilightLowerMid, horizonWarmth)
-        val skyBot = lerpColor(middayBot, twilightBot, horizonWarmth)
-
-        val hFrac = (pos.horizonY / h.coerceAtLeast(1f)).safeClamp(0.32f, 0.95f)
-        val subHorizonMidColor = lerpColor(
-            middayLowerMid,
-            if (isMorning) Color.parseColor("#4A3656") else Color.parseColor("#3F2A47"),
-            horizonWarmth * 0.90f
+        fun withOp(color: Int): Int = Color.argb(
+            (Color.alpha(color) * op).roundToInt().safeClamp(0, 255),
+            Color.red(color),
+            Color.green(color),
+            Color.blue(color)
         )
-        val belowHorizonColor = lerpColor(
-            middayBot,
-            if (isMorning) Color.parseColor("#24223A") else Color.parseColor("#1F1B33"),
-            horizonWarmth * 0.94f
+
+        val skyTop = withOp(lerpColor(middayTop, twilightTop, horizonWarmth))
+        val skyUpperMid = withOp(lerpColor(middayUpperMid, twilightUpperMid, horizonWarmth))
+        val skyLowerMid = withOp(lerpColor(middayLowerMid, twilightLowerMid, horizonWarmth))
+        val skyBot = withOp(lerpColor(middayBot, twilightBot, horizonWarmth))
+
+        val hFrac = (pos.horizonY / h.coerceAtLeast(1f)).safeClamp(0.22f, 0.95f)
+        val subHorizonMidColor = withOp(
+            lerpColor(
+                middayLowerMid,
+                if (isMorning) Color.parseColor("#4A3656") else Color.parseColor("#3F2A47"),
+                horizonWarmth * 0.90f
+            )
+        )
+        val belowHorizonColor = withOp(
+            lerpColor(
+                middayBot,
+                if (isMorning) Color.parseColor("#24223A") else Color.parseColor("#1F1B33"),
+                horizonWarmth * 0.94f
+            )
         )
         val subHorizonMidStop = (hFrac + 0.11f).safeClamp(hFrac + 0.02f, 0.97f)
 
@@ -366,11 +383,39 @@ object SolarSkyRenderer {
         canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
 
+        if (suppressLeftPhotoSunFlare && op < 0.90f) {
+            val coverAlpha = ((1f - op) * 0.88f * 255f).roundToInt().safeClamp(0, 232)
+            val cleanUpperColor = lerpColor(middayUpperMid, twilightUpperMid, horizonWarmth)
+            val coreCover = Color.argb(
+                coverAlpha,
+                Color.red(cleanUpperColor),
+                Color.green(cleanUpperColor),
+                Color.blue(cleanUpperColor)
+            )
+            val midCover = Color.argb(
+                (coverAlpha * 0.56f).roundToInt(),
+                Color.red(cleanUpperColor),
+                Color.green(cleanUpperColor),
+                Color.blue(cleanUpperColor)
+            )
+            val rWash = max(w * 0.58f, h * 0.34f)
+            paint.shader = RadialGradient(
+                w * 0.04f,
+                h * 0.14f,
+                rWash,
+                intArrayOf(coreCover, midCover, Color.TRANSPARENT),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRect(0f, 0f, w * 0.72f, h * 0.52f, paint)
+            paint.shader = null
+        }
+
         if (horizonWarmth > 0.02f) {
             val domeRx = max(w * 0.72f, pos.coreRadius * 7.5f)
             val domeRy = max(h * 0.36f, pos.coreRadius * 4.5f)
-            val peakA = (168f * horizonWarmth * sunScale).roundToInt().safeClamp(0, 200)
-            val midA = (94f * horizonWarmth * sunScale).roundToInt().safeClamp(0, 135)
+            val peakA = (168f * horizonWarmth * sunScale * (0.45f + 0.55f * op)).roundToInt().safeClamp(0, 200)
+            val midA = (94f * horizonWarmth * sunScale * (0.45f + 0.55f * op)).roundToInt().safeClamp(0, 135)
             val domeCore = if (isMorning) Color.argb(peakA, 255, 226, 142) else Color.argb(peakA, 255, 196, 108)
             val domeMid = if (isMorning) Color.argb(midA, 251, 146, 120) else Color.argb(midA, 234, 88, 36)
 
@@ -392,8 +437,9 @@ object SolarSkyRenderer {
     }
 
     /**
-     * Renders a natural daytime overcast / cloudy / foggy sky (cool silver-slate daylight with
-     * soft diffused upper-sky brightness rather than dark thunderstorm supercell clouds).
+     * Grades a daytime overcast / cloudy / foggy sky (`sky_cloudy_3d`) with natural cool silver-slate
+     * daylight luminance (preserving the underlying 3D billowing cloud deck via translucent atmospheric
+     * tinting rather than painting an opaque flat wall over the clouds!).
      */
     fun drawDaytimeOvercastBackdrop(
         canvas: Canvas,
@@ -402,23 +448,32 @@ object SolarSkyRenderer {
         dayProgress: Float,
         solarElevation: Float,
         pos: SolarArcPosition,
-        isFog: Boolean = false
+        isFog: Boolean = false,
+        backdropOpacity: Float = 0.36f
     ) {
+        val op = backdropOpacity.safeClamp(0f, 1f)
         val p = dayProgress.safeClamp(0f, 1f)
         val elev = solarElevation.safeClamp(0f, 1f)
         val isMorning = p < 0.5f
         val horizonWarmth = ((0.38f - elev) / 0.38f).safeClamp(0f, 1f).pow(1.35f) * 0.55f
 
-        val baseTop = if (isFog) Color.parseColor("#546E87") else Color.parseColor("#3E5C7A")
-        val baseUpperMid = if (isFog) Color.parseColor("#738DA4") else Color.parseColor("#5F7E9B")
-        val baseLowerMid = if (isFog) Color.parseColor("#95ACC0") else Color.parseColor("#839FB8")
-        val baseBot = if (isFog) Color.parseColor("#B6C7D6") else Color.parseColor("#9FB7CC")
+        fun withOp(color: Int): Int = Color.argb(
+            (Color.alpha(color) * op).roundToInt().safeClamp(0, 255),
+            Color.red(color),
+            Color.green(color),
+            Color.blue(color)
+        )
+
+        val baseTop = if (isFog) Color.parseColor("#68829B") else Color.parseColor("#4D6B88")
+        val baseUpperMid = if (isFog) Color.parseColor("#869FB4") else Color.parseColor("#6E8CA8")
+        val baseLowerMid = if (isFog) Color.parseColor("#A5BACB") else Color.parseColor("#8CA6BD")
+        val baseBot = if (isFog) Color.parseColor("#C2D0DC") else Color.parseColor("#A6BCCF")
 
         val warmTint = if (isMorning) Color.parseColor("#D6A79A") else Color.parseColor("#C98E76")
-        val skyTop = lerpColor(baseTop, Color.parseColor("#344966"), horizonWarmth)
-        val skyUpperMid = lerpColor(baseUpperMid, Color.parseColor("#586E8A"), horizonWarmth)
-        val skyLowerMid = lerpColor(baseLowerMid, warmTint, horizonWarmth * 0.70f)
-        val skyBot = lerpColor(baseBot, warmTint, horizonWarmth * 0.85f)
+        val skyTop = withOp(lerpColor(baseTop, Color.parseColor("#3E5470"), horizonWarmth))
+        val skyUpperMid = withOp(lerpColor(baseUpperMid, Color.parseColor("#627894"), horizonWarmth))
+        val skyLowerMid = withOp(lerpColor(baseLowerMid, warmTint, horizonWarmth * 0.70f))
+        val skyBot = withOp(lerpColor(baseBot, warmTint, horizonWarmth * 0.85f))
 
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             style = Paint.Style.FILL
@@ -429,25 +484,28 @@ object SolarSkyRenderer {
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 0f, w, h, paint)
+        if (op > 0.01f) {
+            canvas.drawRect(0f, 0f, w, h, paint)
+        }
         paint.shader = null
 
-        // Soft diffused silver-white daylight behind the cloud deck (no exposed sun disc)
-        val diffR = max(w * 0.56f, pos.coreRadius * 4.8f)
+        // Soft diffused silver-white daylight lifting the 3D cloud deck (no exposed sun disc)
+        val diffR = max(w * 0.68f, pos.coreRadius * 5.6f)
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
         paint.shader = RadialGradient(
             pos.sunX,
             pos.sunY.coerceAtMost(h * 0.42f),
             diffR,
             intArrayOf(
-                Color.argb(74, 236, 245, 255),
-                Color.argb(36, 206, 224, 242),
+                Color.argb(92, 232, 242, 252),
+                Color.argb(52, 198, 216, 236),
+                Color.argb(22, 168, 190, 214),
                 Color.TRANSPARENT
             ),
-            floatArrayOf(0f, 0.52f, 1f),
+            floatArrayOf(0f, 0.45f, 0.78f, 1f),
             Shader.TileMode.CLAMP
         )
-        canvas.drawCircle(pos.sunX, pos.sunY.coerceAtMost(h * 0.42f), diffR, paint)
+        canvas.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
         paint.xfermode = null
     }
@@ -455,7 +513,9 @@ object SolarSkyRenderer {
     /**
      * Step 2: Composites the extracted photographic Full-Screen Sun sprite (`sky_sunny_clear_3d`)
      * at `pos` with `PorterDuff.Mode.SCREEN`, smoothly warming its color temperature near sunrise
-     * and sunset and clipping cleanly at `horizonY` as it rises out of or sinks into the horizon.
+     * and sunset. When a 3D Horizon Scene (`Mountain`, `Beach`, `Prairie`, `Statue of Liberty`) is
+     * active (`occludedBy3dHorizon = true`), the 3D horizon layer naturally occludes the lower sun
+     * along real mountain/hill/ocean/skyline contours instead of a flat horizontal line.
      */
     fun drawMovingFullScreenSun(
         context: Context,
@@ -468,7 +528,8 @@ object SolarSkyRenderer {
         topReservedFraction: Float = 0f,
         topBarSunBleedFraction: Float = 0f,
         sunIntensityScale: Float = 1.0f,
-        shimmerPhase: Float = 0f
+        shimmerPhase: Float = 0f,
+        occludedBy3dHorizon: Boolean = false
     ) {
         val sprite = getPhotographicSunSprite(context) ?: return
         val p = dayProgress.safeClamp(0f, 1f)
@@ -482,7 +543,7 @@ object SolarSkyRenderer {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG or Paint.FILTER_BITMAP_FLAG)
         val screenXfer = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
 
-        val clipAtHorizon = elev < 0.48f
+        val clipAtHorizon = !occludedBy3dHorizon && elev < 0.48f
         val rawTopClipY = if (topReservedFraction > 0.01f) h * topReservedFraction * 0.86f else 0f
         val topClipY = if (bleedFrac >= 0.999f) 0f else rawTopClipY
         val botClipY = if (clipAtHorizon) pos.horizonY else h
@@ -531,8 +592,8 @@ object SolarSkyRenderer {
             canvas.restoreToCount(saveTop)
         }
 
-        // Glowing atmospheric horizon rim right where the rising/setting sun meets the horizon
-        if (horizonWarmth > 0.12f) {
+        // Glowing atmospheric horizon rim right where the rising/setting sun meets the flat classic horizon
+        if (!occludedBy3dHorizon && horizonWarmth > 0.12f) {
             val rimHalfH = (pos.coreRadius * 0.32f).safeClamp(3f, 15f)
             val rimAlpha = (135f * horizonWarmth * sunScale).roundToInt().safeClamp(0, 175)
             val rimPeak = if (isMorning) {

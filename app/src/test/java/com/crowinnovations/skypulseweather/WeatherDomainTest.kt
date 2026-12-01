@@ -1045,4 +1045,254 @@ class WeatherDomainTest {
         assertEquals(255, solidDayTop)
         assertEquals(245, solidDayMid)
     }
+
+    @Test
+    fun midLevelOvercastAndCloudyYetSunnyPhysicsAndHorizonScenesWorkAccurately() {
+        // 1. Mid-level altostratus overcast (low=6%, mid=100%, direct=12 W/m², shortwave=247 W/m², diffuse=235 W/m²)
+        //    must remain true Overcast/Cloudy (WMO 3), NEVER falsely downgraded to Sunny or Partly sunny!
+        val altostratusOvercast = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 100,
+            cloudCoverLow = 6,
+            cloudCoverMid = 100,
+            cloudCoverHigh = 40,
+            directRadiationWm2 = 12.0,
+            shortwaveRadiationWm2 = 247.0,
+            diffuseRadiationWm2 = 235.0,
+            nwsPeriod = null
+        )
+        assertEquals(3, altostratusOvercast.weatherCode)
+        assertEquals(WeatherCondition.OVERCAST, WeatherCondition.fromWmo(altostratusOvercast.weatherCode, true))
+        assertTrue(altostratusOvercast.cloudCoverPercent >= 85)
+
+        // 2. Same mid-level overcast with NWS "Cloudy" (/ovc) also stays WMO 3 ("Cloudy")
+        val nwsCloudy = com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+            startTime = "2026-12-01T12:00:00-05:00",
+            endTime = "2026-12-01T13:00:00-05:00",
+            isDaytime = true,
+            probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(10.0),
+            icon = "https://api.weather.gov/icons/land/day/ovc?size=small",
+            shortForecast = "Cloudy"
+        )
+        val nwsMidOvercast = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 100,
+            cloudCoverLow = 6,
+            cloudCoverMid = 100,
+            cloudCoverHigh = 40,
+            directRadiationWm2 = 12.0,
+            shortwaveRadiationWm2 = 247.0,
+            diffuseRadiationWm2 = 235.0,
+            nwsPeriod = nwsCloudy
+        )
+        assertEquals(3, nwsMidOvercast.weatherCode)
+        assertEquals("Cloudy", nwsMidOvercast.conditionLabel)
+        assertTrue(nwsMidOvercast.cloudCoverPercent >= 88)
+
+        // 3. Cloudy-Yet-Sunny: substantial low/mid broken cumulus (low=48%, mid=28%) WITH strong direct sunbeams
+        //    (direct=152 W/m², shortwave=320 W/m², ratio=0.475) -> WMO 2 (PARTLY_CLOUDY_DAY) with >= 56% cloud cover!
+        val cloudyYetSunny = com.crowinnovations.skypulseweather.domain.SkyConditionReconciler.reconcileCondition(
+            openMeteoWmo = 3,
+            isDay = true,
+            precipitationMm = 0.0,
+            cloudCoverTotal = 86,
+            cloudCoverLow = 48,
+            cloudCoverMid = 28,
+            cloudCoverHigh = 20,
+            directRadiationWm2 = 152.0,
+            shortwaveRadiationWm2 = 320.0,
+            diffuseRadiationWm2 = 168.0,
+            nwsPeriod = null
+        )
+        assertEquals(2, cloudyYetSunny.weatherCode)
+        assertEquals(WeatherCondition.PARTLY_CLOUDY_DAY, WeatherCondition.fromWmo(cloudyYetSunny.weatherCode, true))
+        assertTrue(cloudyYetSunny.cloudCoverPercent in 56..78)
+
+        // 4. HorizonScene options, Mountain default, Sunrise/Sunset visibility window, & placement safety
+        val defaults = com.crowinnovations.skypulseweather.data.local.AppPreferences()
+        assertEquals(
+            com.crowinnovations.skypulseweather.domain.HorizonScene.MOUNTAIN,
+            defaults.horizonScene
+        )
+        assertEquals(
+            listOf("Off", "Mountain", "Beach", "Prairie", "Statue of Liberty"),
+            com.crowinnovations.skypulseweather.domain.HorizonScene.entries.map { it.label }
+        )
+        assertEquals(
+            1.0f,
+            com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.computeSunriseSunsetHorizonVisibility(
+                solarElevation = 0.08f,
+                isDay = true
+            ),
+            0.001f
+        )
+        assertEquals(
+            0.0f,
+            com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.computeSunriseSunsetHorizonVisibility(
+                solarElevation = 0.92f,
+                isDay = true
+            ),
+            0.001f
+        )
+        assertEquals(
+            0.0f,
+            com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.computeSunriseSunsetHorizonVisibility(
+                solarElevation = 0.0f,
+                isDay = false
+            ),
+            0.001f
+        )
+
+        val viewports = listOf(
+            1080f to 2400f, // Portrait Full Screen
+            2400f to 1080f, // Landscape Full Screen
+            420f to 240f,   // 5x2 / 4x2 Home Widget
+            390f to 310f    // 5x3 Home Widget
+        )
+        for ((vw, vh) in viewports) {
+            for (scene in com.crowinnovations.skypulseweather.domain.HorizonScene.entries) {
+                val effFrac = com.crowinnovations.skypulseweather.ui.components.HorizonSceneRenderer
+                    .resolveEffectiveSolarHorizonFraction(
+                        scene = scene,
+                        horizonVisibility = 1.0f,
+                        w = vw,
+                        h = vh,
+                        topReservedFraction = 0.14f,
+                        baseHorizonFraction = if (vw < vh) 0.402f else 0.66f
+                    )
+                assertTrue("Expected safe solar horizon fraction for $scene at ${vw}x${vh}, got $effFrac", effFrac in 0.20f..0.88f)
+            }
+        }
+    }
+
+    @Test
+    fun widgetHourlyAndTenDayTogglePagingAndLiveHourTrimmingWorkAccurately() {
+        // 1. WidgetForecastMode labels & defaults
+        val defaults = com.crowinnovations.skypulseweather.data.local.AppPreferences()
+        assertEquals(
+            com.crowinnovations.skypulseweather.domain.WidgetForecastMode.TEN_DAY,
+            defaults.widgetForecastMode
+        )
+        assertEquals(
+            listOf("Hourly", "10-Day"),
+            com.crowinnovations.skypulseweather.domain.WidgetForecastMode.entries.map { it.label }
+        )
+        assertEquals(
+            24,
+            com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository.MAX_WIDGET_SCROLL_OFFSET
+        )
+
+        // 2. HourlyForecastItem rain % visibility rules
+        val clearHour = com.crowinnovations.skypulseweather.domain.HourlyForecastItem(
+            isoTime = "2026-12-01T14:00",
+            displayHour = "2 PM",
+            tempCelsius = 14.0,
+            precipProbability = 40,
+            weatherCode = 0,
+            isDay = true
+        )
+        assertFalse(clearHour.showRainPercentBesideCloud)
+
+        val cloudyLowPop = clearHour.copy(weatherCode = 3, precipProbability = 20)
+        assertFalse(cloudyLowPop.showRainPercentBesideCloud)
+
+        val cloudyModPop = clearHour.copy(weatherCode = 3, precipProbability = 30)
+        assertTrue(cloudyModPop.showRainPercentBesideCloud)
+
+        val lightRainPop = clearHour.copy(weatherCode = 61, precipProbability = 15)
+        assertTrue(lightRainPop.showRainPercentBesideCloud)
+
+        // 3. Live hourly slot trimming & 12h/24h formatting in CelestialTimeResolver.applyLiveSolarState
+        val zone = java.time.ZoneId.of("America/New_York")
+        val baseHour = java.time.LocalDateTime.of(2026, 12, 1, 6, 0)
+        val rawHours = (0 until 28).map { hIdx ->
+            val dt = baseHour.plusHours(hIdx.toLong())
+            com.crowinnovations.skypulseweather.domain.HourlyForecastItem(
+                isoTime = dt.toString(),
+                displayHour = if (hIdx == 0) "Now" else dt.format(java.time.format.DateTimeFormatter.ofPattern("h a", java.util.Locale.US)),
+                tempCelsius = 10.0 + hIdx * 0.5,
+                precipProbability = 10,
+                weatherCode = if (dt.hour in 7..16) 1 else 0,
+                isDay = dt.hour in 7..16
+            )
+        }
+        val baseSnap = WeatherSnapshot(
+            locationId = 1L,
+            cacheCellKey = "38.90,-77.04",
+            currentTempCelsius = 11.0,
+            feelsLikeCelsius = 10.0,
+            highCelsius = 15.0,
+            lowCelsius = 5.0,
+            precipProbability = 10,
+            humidityPercent = 55,
+            windMph = 8.0,
+            weatherCode = 1,
+            isDay = true,
+            conditionLabel = "Mostly sunny",
+            cloudCoverPercent = 20,
+            hourly = rawHours,
+            daily = listOf(
+                DailyForecastItem(
+                    isoDate = "2026-12-01",
+                    dayLabel = "Tue",
+                    shortDayLabel = "Tue",
+                    highCelsius = 15.0,
+                    lowCelsius = 5.0,
+                    precipProbability = 10,
+                    weatherCode = 1,
+                    sunriseIso = "2026-12-01T07:08",
+                    sunsetIso = "2026-12-01T16:46"
+                )
+            ),
+            alerts = emptyList(),
+            timezoneId = "America/New_York",
+            fetchedAtMillis = 1_000L,
+            forecastFetchedAtMillis = 1_000L,
+            alertsFetchedAtMillis = 1_000L
+        )
+
+        // Advance clock by 2h 25m -> 08:25 AM EST; elapsed 06:00 & 07:00 slots must be trimmed, 08:00 becomes "Now"!
+        val now0825 = java.time.ZonedDateTime.of(2026, 12, 1, 8, 25, 0, 0, zone).toInstant().toEpochMilli()
+        val (live12h, _) = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.applyLiveSolarState(
+            snapshot = baseSnap,
+            nowMillis = now0825,
+            is24Hour = false
+        )
+        assertEquals(24, live12h.hourly.size)
+        assertEquals("2026-12-01T08:00", live12h.hourly[0].isoTime)
+        assertEquals("Now", live12h.hourly[0].displayHour)
+        assertEquals("9 AM", live12h.hourly[1].displayHour)
+
+        val (live24h, _) = com.crowinnovations.skypulseweather.domain.CelestialTimeResolver.applyLiveSolarState(
+            snapshot = baseSnap,
+            nowMillis = now0825,
+            is24Hour = true
+        )
+        assertEquals("Now", live24h.hourly[0].displayHour)
+        assertEquals("09:00", live24h.hourly[1].displayHour)
+
+        // 4. Verify Next 5 › / ‹ First 5 paging offsets for both 10-Day (10 items) and Hourly (24 items)
+        fun nextButtonTargetOffset(totalItems: Int, visibleCount: Int, currentOffset: Int): Int {
+            val maxOffset = (totalItems - visibleCount).coerceAtLeast(0)
+            val safeOffset = currentOffset.safeClamp(0, maxOffset)
+            val canScrollRight = safeOffset < maxOffset
+            val nextRightOffset = (safeOffset + visibleCount).coerceAtMost(maxOffset)
+            return if (canScrollRight) nextRightOffset else 0
+        }
+
+        // 10-Day strip: 0 -> 5 -> 0
+        assertEquals(5, nextButtonTargetOffset(totalItems = 10, visibleCount = 5, currentOffset = 0))
+        assertEquals(0, nextButtonTargetOffset(totalItems = 10, visibleCount = 5, currentOffset = 5))
+
+        // Hourly strip (24 hours): 0 -> 5 -> 10 -> 15 -> 19 -> 0
+        val hourlySteps = mutableListOf(0)
+        repeat(5) {
+            hourlySteps += nextButtonTargetOffset(totalItems = 24, visibleCount = 5, currentOffset = hourlySteps.last())
+        }
+        assertEquals(listOf(0, 5, 10, 15, 19, 0), hourlySteps)
+    }
 }

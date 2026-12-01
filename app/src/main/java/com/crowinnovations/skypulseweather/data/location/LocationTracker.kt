@@ -74,15 +74,19 @@ class LocationTracker @Inject constructor(
         val locationManager =
             context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
-        // 1. Try Play Services FusedLocationProviderClient with crisp 3.5s bound
-        val fusedLive = withTimeoutOrNull(3_500L) {
-            runCatching {
-                val cts = CancellationTokenSource()
-                fusedLocationClient.getCurrentLocation(
-                    Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                    cts.token
-                ).await()
-            }.getOrNull()
+        // 1. Try Play Services FusedLocationProviderClient with crisp 3.5s bound & guaranteed CTS cancel
+        val cts = CancellationTokenSource()
+        val fusedLive = try {
+            withTimeoutOrNull(3_500L) {
+                runCatching {
+                    fusedLocationClient.getCurrentLocation(
+                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        cts.token
+                    ).await()
+                }.getOrNull()
+            }
+        } finally {
+            runCatching { cts.cancel() }
         }
         if (fusedLive != null) return fusedLive
 
@@ -152,11 +156,24 @@ class LocationTracker @Inject constructor(
                 if (Geocoder.isPresent()) {
                     val geocoder = Geocoder(context, Locale.US)
                     val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        suspendCancellableCoroutine { cont ->
-                            geocoder.getFromLocation(lat, lon, 1) { list ->
-                                if (cont.isActive) cont.resume(list)
+                        withTimeoutOrNull(3_000L) {
+                            suspendCancellableCoroutine<List<android.location.Address>> { cont ->
+                                geocoder.getFromLocation(
+                                    lat,
+                                    lon,
+                                    1,
+                                    object : Geocoder.GeocodeListener {
+                                        override fun onGeocode(list: MutableList<android.location.Address>) {
+                                            if (cont.isActive) cont.resume(list)
+                                        }
+
+                                        override fun onError(errorMessage: String?) {
+                                            if (cont.isActive) cont.resume(emptyList())
+                                        }
+                                    }
+                                )
                             }
-                        }
+                        } ?: emptyList()
                     } else {
                         @Suppress("DEPRECATION")
                         geocoder.getFromLocation(lat, lon, 1) ?: emptyList()

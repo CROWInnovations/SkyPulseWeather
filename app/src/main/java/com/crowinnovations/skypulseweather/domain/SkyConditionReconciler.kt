@@ -8,6 +8,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 data class ReconciledSkyCondition(
     val weatherCode: Int,
@@ -79,8 +80,48 @@ object SkyConditionReconciler {
     }
 
     /**
-     * Reconciles Open-Meteo raw `weather_code` with solar-radiation / low-cloud physics and
-     * (for U.S. locations) the authoritative NOAA/NWS gridded forecast period.
+     * Computes optically opaque cloud percentage from low + mid-level water/mixed-phase clouds
+     * (`stratus`, `cumulus`, `stratocumulus`, `altostratus`, `altocumulus`) using random overlap,
+     * excluding translucent high-altitude ice cirrus (`cloudCoverHigh`).
+     */
+    internal fun computeOpaqueLowMidCloudPct(cloudCoverLow: Int, cloudCoverMid: Int): Int {
+        val hasLow = cloudCoverLow in 0..100
+        val hasMid = cloudCoverMid in 0..100
+        if (!hasLow && !hasMid) return -1
+        if (hasLow && !hasMid) return cloudCoverLow
+        if (!hasLow) return (cloudCoverMid * 0.90).roundToInt().safeClamp(0, 100)
+        val lowFrac = cloudCoverLow / 100.0
+        val midFrac = (cloudCoverMid * 0.90) / 100.0
+        return ((1.0 - (1.0 - lowFrac) * (1.0 - midFrac)) * 100.0).roundToInt().safeClamp(0, 100)
+    }
+
+    /**
+     * Computes the ratio of direct solar beam irradiance (`direct_radiation`) to total global
+     * shortwave irradiance (`shortwave_radiation`) so scattered grey-sky overcast light (`ratio < 0.18`)
+     * is cleanly distinguished from genuine sunbeams breaking through clouds (`ratio >= 0.25`).
+     */
+    internal fun computeDirectBeamRatio(
+        directRadiationWm2: Double,
+        shortwaveRadiationWm2: Double,
+        diffuseRadiationWm2: Double = -1.0
+    ): Double {
+        if (directRadiationWm2 < 0.0) return -1.0
+        val totalSw = when {
+            shortwaveRadiationWm2 > 15.0 -> shortwaveRadiationWm2
+            diffuseRadiationWm2 >= 0.0 && (directRadiationWm2 + diffuseRadiationWm2) > 15.0 ->
+                directRadiationWm2 + diffuseRadiationWm2
+            else -> -1.0
+        }
+        return when {
+            totalSw > 0.0 -> (directRadiationWm2 / totalSw).safeClamp(0.0, 1.0)
+            directRadiationWm2 >= 60.0 -> 0.55
+            else -> -1.0
+        }
+    }
+
+    /**
+     * Reconciles Open-Meteo raw `weather_code` with low/mid cloud opacity, direct-vs-diffuse
+     * solar radiation physics, and (for U.S. locations) the authoritative NOAA/NWS gridded period.
      */
     fun reconcileCondition(
         openMeteoWmo: Int,
@@ -88,18 +129,29 @@ object SkyConditionReconciler {
         precipitationMm: Double = 0.0,
         cloudCoverTotal: Int = -1,
         cloudCoverLow: Int = -1,
+        cloudCoverMid: Int = -1,
+        cloudCoverHigh: Int = -1,
         directRadiationWm2: Double = -1.0,
         shortwaveRadiationWm2: Double = -1.0,
+        diffuseRadiationWm2: Double = -1.0,
         nwsPeriod: NwsForecastPeriodDto? = null
     ): ReconciledSkyCondition {
+        val opaqueLowMid = computeOpaqueLowMidCloudPct(cloudCoverLow, cloudCoverMid)
+        val directBeamRatio = computeDirectBeamRatio(
+            directRadiationWm2 = directRadiationWm2,
+            shortwaveRadiationWm2 = shortwaveRadiationWm2,
+            diffuseRadiationWm2 = diffuseRadiationWm2
+        )
         val physicsBase = applyRadiationAndCloudLayerPhysics(
             wmo = openMeteoWmo,
             isDay = isDay,
             precipitationMm = precipitationMm,
             cloudCoverTotal = cloudCoverTotal,
-            cloudCoverLow = cloudCoverLow,
+            opaqueLowMidClouds = opaqueLowMid,
+            cloudCoverHigh = cloudCoverHigh,
             directRadiationWm2 = directRadiationWm2,
-            shortwaveRadiationWm2 = shortwaveRadiationWm2
+            shortwaveRadiationWm2 = shortwaveRadiationWm2,
+            directBeamRatio = directBeamRatio
         )
 
         if (nwsPeriod == null) {
@@ -190,80 +242,144 @@ object SkyConditionReconciler {
             return physicsBase
         }
 
-        val lowClouds = if (cloudCoverLow in 0..100) cloudCoverLow else -1
-        val hasBrightHighCloudSun = isDay &&
-            (lowClouds in 0..35) &&
-            (directRadiationWm2 >= 35.0 || shortwaveRadiationWm2 >= 210.0)
-        val hasDaylightBreakthrough = isDay && (
-            directRadiationWm2 >= 25.0 ||
-                shortwaveRadiationWm2 >= 95.0 ||
-                (lowClouds in 0..68) ||
-                (directRadiationWm2 < 0.0 && shortwaveRadiationWm2 < 0.0 && lowClouds < 0)
-            )
+        val hasHighCloudFilteredSun = isDay &&
+            (opaqueLowMid in 0..32) &&
+            (directRadiationWm2 >= 35.0 ||
+                (directRadiationWm2 < 0.0 && shortwaveRadiationWm2 >= 210.0))
+        val hasTrueDirectSunbeam = isDay &&
+            directRadiationWm2 >= 65.0 &&
+            (directBeamRatio < 0.0 || directBeamRatio >= 0.24)
+        val hasNoTelemetry = opaqueLowMid < 0 && directRadiationWm2 < 0.0 && shortwaveRadiationWm2 < 0.0
 
-        // 2. Non-precipitating sky cover resolution combining NWS + live cloud/radiation physics
+        // 2. Non-precipitating sky cover resolution combining NWS + live low/mid cloud & direct-beam physics
         return when {
-            lower.contains("mostly sunny") || lower.contains("mostly clear") -> ReconciledSkyCondition(
-                weatherCode = 1,
-                conditionLabel = if (isDay) "Mostly sunny" else "Mostly clear",
-                cloudCoverPercent = 28
-            )
+            lower.contains("mostly sunny") || lower.contains("mostly clear") -> {
+                if (isDay && opaqueLowMid >= 72 && !hasTrueDirectSunbeam && directRadiationWm2 in 0.0..45.0) {
+                    // Live thick low/mid clouds currently passing overhead with sun blocked
+                    ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Mostly cloudy",
+                        cloudCoverPercent = opaqueLowMid.coerceIn(72, 82)
+                    )
+                } else if (isDay && opaqueLowMid >= 50) {
+                    // Cloudy yet sunny: substantial live clouds + sun
+                    ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Partly sunny",
+                        cloudCoverPercent = opaqueLowMid.coerceIn(50, 68)
+                    )
+                } else {
+                    ReconciledSkyCondition(
+                        weatherCode = 1,
+                        conditionLabel = if (isDay) "Mostly sunny" else "Mostly clear",
+                        cloudCoverPercent = if (opaqueLowMid in 22..42) opaqueLowMid else 28
+                    )
+                }
+            }
 
-            lower.contains("partly sunny") || lower.contains("partly cloudy") -> ReconciledSkyCondition(
-                weatherCode = 2,
-                conditionLabel = if (isDay) "Partly sunny" else "Partly cloudy",
-                cloudCoverPercent = 48
-            )
+            lower.contains("partly sunny") || lower.contains("partly cloudy") -> {
+                if (isDay && opaqueLowMid >= 82 && !hasTrueDirectSunbeam && directRadiationWm2 in 0.0..35.0) {
+                    ReconciledSkyCondition(
+                        weatherCode = 3,
+                        conditionLabel = "Cloudy",
+                        cloudCoverPercent = opaqueLowMid.coerceIn(85, 95)
+                    )
+                } else {
+                    val pct = when {
+                        opaqueLowMid in 45..78 -> opaqueLowMid
+                        cloudCoverTotal in 45..75 -> cloudCoverTotal
+                        else -> 56
+                    }
+                    ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = if (isDay) "Partly sunny" else "Partly cloudy",
+                        cloudCoverPercent = pct
+                    )
+                }
+            }
 
             lower == "sunny" || lower == "clear" || lower.startsWith("sunny") || lower.startsWith("clear") -> {
-                val hasLightSunnyClouds = iconLower.contains("/few") ||
-                    iconLower.contains("/sct") ||
-                    (cloudCoverTotal >= 25 && (lowClouds in 0..25 || lowClouds < 0))
-                val code = if (hasLightSunnyClouds && cloudCoverTotal >= 35) 1 else 0
-                ReconciledSkyCondition(
-                    weatherCode = code,
-                    conditionLabel = if (isDay) "Sunny" else "Clear",
-                    cloudCoverPercent = if (code == 1) 22 else 10
-                )
+                if (isDay && opaqueLowMid >= 52) {
+                    ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Partly sunny",
+                        cloudCoverPercent = opaqueLowMid.coerceIn(52, 70)
+                    )
+                } else {
+                    val hasLightSunnyClouds = iconLower.contains("/few") ||
+                        iconLower.contains("/sct") ||
+                        (cloudCoverTotal >= 25 && (opaqueLowMid in 0..35 || opaqueLowMid < 0))
+                    val code = if (hasLightSunnyClouds && (cloudCoverTotal >= 35 || opaqueLowMid >= 22)) 1 else 0
+                    ReconciledSkyCondition(
+                        weatherCode = code,
+                        conditionLabel = if (isDay) (if (code == 1) "Mostly sunny" else "Sunny") else "Clear",
+                        cloudCoverPercent = if (code == 1) 26 else 10
+                    )
+                }
             }
 
             lower.contains("mostly cloudy") || iconLower.contains("/bkn") -> {
                 when {
-                    // Zero/minimal low clouds + strong sky irradiance (e.g. high thin cirrus/altocumulus with bright sun)
-                    hasBrightHighCloudSun -> ReconciledSkyCondition(
+                    // Minimal low/mid clouds + bright sky (high thin cirrus with bright sun)
+                    hasHighCloudFilteredSun -> ReconciledSkyCondition(
                         weatherCode = 2,
                         conditionLabel = "Partly sunny",
-                        cloudCoverPercent = 48
+                        cloudCoverPercent = 50
                     )
-                    // Broken clouds where diffused daylight / sun breaks through
-                    hasDaylightBreakthrough || !isDay -> ReconciledSkyCondition(
+                    // Cloudy yet sunny: broken/thick clouds WITH genuine direct sunbeam breaking through
+                    hasTrueDirectSunbeam -> ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = if ((opaqueLowMid in 0..64)) "Partly sunny" else "Mostly cloudy",
+                        cloudCoverPercent = (if (opaqueLowMid >= 0) opaqueLowMid else 70).coerceIn(58, 78)
+                    )
+                    !isDay -> ReconciledSkyCondition(
                         weatherCode = 2,
                         conditionLabel = "Mostly cloudy",
-                        cloudCoverPercent = 70
+                        cloudCoverPercent = 74
                     )
-                    // Thick low stratus deck blocking sunlight (shortwave < 95 W/m² and lowClouds > 68%)
-                    else -> ReconciledSkyCondition(
+                    // Daily forecast reconciliation (no hourly radiation telemetry) when Open-Meteo also says Overcast
+                    hasNoTelemetry && openMeteoWmo == 3 -> ReconciledSkyCondition(
                         weatherCode = 3,
                         conditionLabel = "Mostly cloudy",
                         cloudCoverPercent = 86
+                    )
+                    // Moderate broken clouds with partial sky brightness
+                    opaqueLowMid in 0..68 || (hasNoTelemetry && openMeteoWmo <= 2) -> ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Mostly cloudy",
+                        cloudCoverPercent = (if (opaqueLowMid >= 0) opaqueLowMid else 72).coerceIn(66, 78)
+                    )
+                    // Thick low/mid cloud deck (>= 69%) blocking direct sunlight -> true Cloudy sky
+                    else -> ReconciledSkyCondition(
+                        weatherCode = 3,
+                        conditionLabel = "Mostly cloudy",
+                        cloudCoverPercent = (if (opaqueLowMid >= 0) opaqueLowMid else 88).coerceIn(85, 95)
                     )
                 }
             }
 
             lower.contains("cloudy") || lower.contains("overcast") || iconLower.contains("/ovc") -> {
-                if (hasBrightHighCloudSun) {
-                    ReconciledSkyCondition(
+                when {
+                    // High cirrus only + real direct sunlight
+                    hasHighCloudFilteredSun && directRadiationWm2 >= 65.0 -> ReconciledSkyCondition(
                         weatherCode = 2,
                         conditionLabel = "Partly sunny",
-                        cloudCoverPercent = 52
+                        cloudCoverPercent = 54
                     )
-                } else {
-                    val label = if (lower.contains("cloudy")) "Cloudy" else "Overcast"
-                    ReconciledSkyCondition(
-                        weatherCode = 3,
-                        conditionLabel = label,
-                        cloudCoverPercent = 92
+                    // Strong direct sunbeams breaking through a cloudy deck ("Cloudy yet sunny")
+                    hasTrueDirectSunbeam && directRadiationWm2 >= 115.0 && directBeamRatio >= 0.34 -> ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Mostly cloudy",
+                        cloudCoverPercent = 76
                     )
+                    else -> {
+                        val label = if (lower.contains("cloudy")) "Cloudy" else "Overcast"
+                        ReconciledSkyCondition(
+                            weatherCode = 3,
+                            conditionLabel = label,
+                            cloudCoverPercent = (if (opaqueLowMid >= 85) opaqueLowMid else 94).coerceIn(88, 98)
+                        )
+                    }
                 }
             }
 
@@ -274,20 +390,25 @@ object SkyConditionReconciler {
                     conditionLabel = if (isDay) "Mostly sunny" else "Mostly clear",
                     cloudCoverPercent = 28
                 )
-                iconLower.contains("/sct") || hasBrightHighCloudSun -> ReconciledSkyCondition(
+                iconLower.contains("/sct") || hasHighCloudFilteredSun -> ReconciledSkyCondition(
                     weatherCode = 2,
                     conditionLabel = if (isDay) "Partly sunny" else "Partly cloudy",
-                    cloudCoverPercent = 48
+                    cloudCoverPercent = 50
                 )
-                hasDaylightBreakthrough -> ReconciledSkyCondition(
+                hasTrueDirectSunbeam -> ReconciledSkyCondition(
                     weatherCode = 2,
                     conditionLabel = "Mostly cloudy",
-                    cloudCoverPercent = 72
+                    cloudCoverPercent = (if (opaqueLowMid >= 0) opaqueLowMid else 72).coerceIn(64, 78)
+                )
+                !isDay && (opaqueLowMid in 0..68 || openMeteoWmo <= 2) -> ReconciledSkyCondition(
+                    weatherCode = 2,
+                    conditionLabel = "Partly cloudy",
+                    cloudCoverPercent = 66
                 )
                 else -> ReconciledSkyCondition(
                     weatherCode = 3,
                     conditionLabel = "Cloudy",
-                    cloudCoverPercent = 88
+                    cloudCoverPercent = 90
                 )
             }
 
@@ -300,56 +421,100 @@ object SkyConditionReconciler {
         isDay: Boolean,
         precipitationMm: Double,
         cloudCoverTotal: Int,
-        cloudCoverLow: Int,
+        opaqueLowMidClouds: Int,
+        cloudCoverHigh: Int,
         directRadiationWm2: Double,
-        shortwaveRadiationWm2: Double
+        shortwaveRadiationWm2: Double,
+        directBeamRatio: Double
     ): ReconciledSkyCondition {
-        val defaultClouds = if (cloudCoverTotal in 0..100) {
-            cloudCoverTotal
-        } else {
-            WeatherSnapshot.defaultCloudCoverForWmo(wmo)
-        }
+        val defaultClouds = when {
+            opaqueLowMidClouds in 0..100 && wmo in 1..3 -> {
+                if (wmo == 3 && opaqueLowMidClouds >= 70) maxOf(cloudCoverTotal, opaqueLowMidClouds)
+                else if (cloudCoverTotal in 0..100) ((opaqueLowMidClouds * 0.72 + cloudCoverTotal * 0.28).roundToInt())
+                else opaqueLowMidClouds
+            }
+            cloudCoverTotal in 0..100 -> cloudCoverTotal
+            else -> WeatherSnapshot.defaultCloudCoverForWmo(wmo)
+        }.safeClamp(0, 100)
 
-        // Trace model drizzle (wmo == 51 with <= 0.12 mm) when sky is bright and dry
-        if (wmo == 51 && precipitationMm <= 0.12 && (directRadiationWm2 >= 45.0 || shortwaveRadiationWm2 >= 160.0)) {
+        val hasTrueDirectSunbeam = isDay &&
+            directRadiationWm2 >= 70.0 &&
+            (directBeamRatio < 0.0 || directBeamRatio >= 0.26)
+
+        // Trace model drizzle (wmo == 51 with <= 0.12 mm) when sky has real direct sun and is dry
+        if (wmo == 51 && precipitationMm <= 0.12 && hasTrueDirectSunbeam) {
             return ReconciledSkyCondition(
                 weatherCode = 2,
                 conditionLabel = if (isDay) "Mostly cloudy" else "Partly cloudy",
-                cloudCoverPercent = 68
+                cloudCoverPercent = 72
             )
         }
 
-        // Daytime mid/high clouds where sunlight is shining through (prevents false dark Overcast)
-        if (isDay && precipitationMm <= 0.12 && (wmo == 3 || wmo == 45 || wmo == 48)) {
-            val lowClouds = if (cloudCoverLow in 0..100) cloudCoverLow else defaultClouds
-            if (directRadiationWm2 >= 150.0 && lowClouds <= 25) {
-                return ReconciledSkyCondition(
-                    weatherCode = 1,
-                    conditionLabel = "Mostly sunny",
-                    cloudCoverPercent = lowClouds.coerceIn(22, 34)
-                )
-            }
-            if (directRadiationWm2 >= 50.0 ||
-                (lowClouds <= 38 && (shortwaveRadiationWm2 >= 130.0 || directRadiationWm2 >= 25.0))
+        if (isDay && precipitationMm <= 0.12) {
+            // If Open-Meteo sent wmo = 2 (Partly cloudy) but low/mid clouds are >= 84% with near-zero direct sun, it's Cloudy!
+            if (wmo == 2 && opaqueLowMidClouds >= 84 && directRadiationWm2 in 0.0..30.0 &&
+                (directBeamRatio < 0.0 || directBeamRatio < 0.16)
             ) {
                 return ReconciledSkyCondition(
-                    weatherCode = 2,
-                    conditionLabel = "Partly sunny",
-                    cloudCoverPercent = lowClouds.coerceIn(44, 56)
+                    weatherCode = 3,
+                    conditionLabel = "Cloudy",
+                    cloudCoverPercent = opaqueLowMidClouds.coerceIn(86, 96)
                 )
             }
-            if (shortwaveRadiationWm2 >= 165.0 && wmo == 3) {
+
+            // Daytime wmo = 3 (Overcast) or Fog: distinguish high thin cirrus vs cloudy-yet-sunny vs true overcast
+            if (wmo == 3 || wmo == 45 || wmo == 48) {
+                val effectiveOpaque = if (opaqueLowMidClouds in 0..100) opaqueLowMidClouds else defaultClouds
+                // 1. High thin cirrus only (minimal low + mid clouds) with strong direct sun -> Mostly sunny
+                if (directRadiationWm2 >= 150.0 && effectiveOpaque <= 25 &&
+                    (directBeamRatio < 0.0 || directBeamRatio >= 0.40)
+                ) {
+                    val highHint = if (cloudCoverHigh > 50) 28 else 24
+                    return ReconciledSkyCondition(
+                        weatherCode = 1,
+                        conditionLabel = "Mostly sunny",
+                        cloudCoverPercent = effectiveOpaque.coerceIn(highHint, 34)
+                    )
+                }
+                // 2. Light/moderate low+mid clouds (<= 38%) with real direct sunlight -> Partly sunny
+                if (effectiveOpaque <= 38 &&
+                    (directRadiationWm2 >= 45.0 || (directRadiationWm2 >= 25.0 && shortwaveRadiationWm2 >= 150.0))
+                ) {
+                    return ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = "Partly sunny",
+                        cloudCoverPercent = effectiveOpaque.coerceIn(46, 58)
+                    )
+                }
+                // 3. Cloudy yet sunny: heavy cloud cover (40%..95%) BUT genuine direct solar beam (>= 95 W/m² & ratio >= 0.30)
+                if (wmo == 3 && directRadiationWm2 >= 95.0 &&
+                    (directBeamRatio < 0.0 || directBeamRatio >= 0.30)
+                ) {
+                    return ReconciledSkyCondition(
+                        weatherCode = 2,
+                        conditionLabel = if (effectiveOpaque <= 64) "Partly sunny" else "Mostly cloudy",
+                        cloudCoverPercent = effectiveOpaque.coerceIn(60, 78)
+                    )
+                }
+                // Otherwise: diffuse grey light without direct sunbeam -> stays true Overcast / Cloudy (wmo = 3)!
+            }
+
+            // Daytime wmo = 2 (Partly cloudy): preserve accurate cloud percentage so 50%-78% clouds look substantial
+            if (wmo == 2) {
+                val pct = (if (opaqueLowMidClouds >= 0) maxOf(opaqueLowMidClouds, defaultClouds) else defaultClouds)
+                    .coerceIn(48, 80)
+                val label = if (pct >= 68) "Mostly cloudy" else "Partly sunny"
                 return ReconciledSkyCondition(
                     weatherCode = 2,
-                    conditionLabel = "Mostly cloudy",
-                    cloudCoverPercent = 72
+                    conditionLabel = label,
+                    cloudCoverPercent = pct
                 )
             }
         }
 
-        // Nighttime high thin cirrus without low cloud deck
+        // Nighttime high thin cirrus without low or mid cloud deck
         if (!isDay && precipitationMm <= 0.10 && wmo == 3 &&
-            cloudCoverLow in 0..25 && cloudCoverTotal in 0..86
+            opaqueLowMidClouds in 0..25 && cloudCoverTotal in 0..86
         ) {
             return ReconciledSkyCondition(
                 weatherCode = 2,

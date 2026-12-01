@@ -111,6 +111,7 @@ import com.crowinnovations.skypulseweather.domain.BackingTone
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.InputSecurityValidator
 import com.crowinnovations.skypulseweather.domain.LocationSearchCandidate
 import com.crowinnovations.skypulseweather.domain.SavedLocation
@@ -420,6 +421,7 @@ fun SettingsDialog(
     onTempUnitSelect: (TempUnit) -> Unit,
     onWindUnitSelect: (WindUnit) -> Unit,
     onThemeModeSelect: (ThemeMode) -> Unit,
+    onHorizonSceneSelect: (HorizonScene) -> Unit = {},
     // Full Screen Display callbacks
     onFullScreenShowTimeSelect: (Boolean) -> Unit,
     onFullScreenDatePositionSelect: (DateDisplayPosition) -> Unit,
@@ -450,6 +452,7 @@ fun SettingsDialog(
     onWidgetSliderBackingToneSelect: (BackingTone) -> Unit = {},
     // Per-Section Reset-to-Default callbacks
     onResetGeneralUnitsSection: () -> Unit = {},
+    onResetHorizonSceneSection: () -> Unit = {},
     onResetFullScreenForecastThemeSection: () -> Unit = {},
     onResetFullScreenTempSection: () -> Unit = {},
     onResetFullScreenTimeSection: () -> Unit = {},
@@ -615,6 +618,22 @@ fun SettingsDialog(
                                     onSelectIndex = { idx ->
                                         onWindUnitSelect(if (idx == 0) WindUnit.MPH else WindUnit.KMH)
                                     }
+                                )
+                            }
+                        }
+
+                        // Group 2: Sunrise & Sunset 3D Horizon Scene (Shared across Full Screen & Widgets)
+                        val isHorizonModified = preferences.horizonScene != UserPreferencesRepository.DEFAULT_HORIZON_SCENE
+                        SettingsGroupCard(
+                            title = "SUNRISE & SUNSET HORIZON",
+                            hairline = hairline,
+                            isModified = isHorizonModified,
+                            onResetSection = onResetHorizonSceneSection
+                        ) {
+                            CompactSettingRow(label = "Horizon Scene") {
+                                HorizonSceneDropdownSelector(
+                                    selected = preferences.horizonScene,
+                                    onSelect = onHorizonSceneSelect
                                 )
                             }
                         }
@@ -2164,6 +2183,108 @@ private fun DatePositionDropdownSelector(
                     text = {
                         SingleLineText(
                             text = option.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HorizonSceneDropdownSelector(
+    selected: HorizonScene,
+    onSelect: (HorizonScene) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val pillShape = RoundedCornerShape(8.dp)
+    val isActive = selected != HorizonScene.OFF
+
+    Box {
+        Row(
+            modifier = Modifier
+                .clip(pillShape)
+                .background(
+                    if (isActive) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    }
+                )
+                .border(
+                    width = 0.75.dp,
+                    color = if (isActive) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                    } else {
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    }
+                )
+                .clickable { expanded = true }
+                .heightIn(min = 26.dp)
+                .padding(start = 11.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            SingleLineText(
+                text = selected.label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Icon(
+                imageVector = Icons.Default.ArrowDropDown,
+                contentDescription = "Select sunrise and sunset horizon scene",
+                tint = if (isActive) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            HorizonScene.entries.forEach { option ->
+                val isSelected = option == selected
+                val itemLabel = if (option == UserPreferencesRepository.DEFAULT_HORIZON_SCENE) {
+                    "${option.label} (Default)"
+                } else {
+                    option.label
+                }
+                DropdownMenuItem(
+                    text = {
+                        SingleLineText(
+                            text = itemLabel,
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) {

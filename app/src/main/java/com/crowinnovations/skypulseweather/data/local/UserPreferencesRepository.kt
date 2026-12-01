@@ -2,9 +2,11 @@ package com.crowinnovations.skypulseweather.data.local
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -14,22 +16,28 @@ import com.crowinnovations.skypulseweather.domain.BackingTone
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.InputSecurityValidator
 import com.crowinnovations.skypulseweather.domain.TempUnit
 import com.crowinnovations.skypulseweather.domain.ThemeMode
+import com.crowinnovations.skypulseweather.domain.WidgetForecastMode
 import com.crowinnovations.skypulseweather.domain.WindUnit
 import com.crowinnovations.skypulseweather.domain.safeClamp
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.io.File
+import java.io.IOException
 import java.time.LocalDate
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.roundToInt
 
 private val Context.weatherDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "skypulse_preferences"
+    name = "skypulse_preferences",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
 )
 
 fun Float.snapHalfSp(): Float = (this * 2f).roundToInt() / 2f
@@ -37,6 +45,7 @@ fun Float.snapHalfSp(): Float = (this * 2f).roundToInt() / 2f
 data class AppPreferences(
     val tempUnit: TempUnit = TempUnit.FAHRENHEIT,
     val windUnit: WindUnit = WindUnit.MPH,
+    val horizonScene: HorizonScene = UserPreferencesRepository.DEFAULT_HORIZON_SCENE,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val activeLocationId: Long = -1L,
     val gatewayBaseUrl: String = "",
@@ -65,6 +74,7 @@ data class AppPreferences(
     val widgetDetailsFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_FONT_SP,
     val widgetDetailsTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT,
     val widgetDetailsBackingTone: BackingTone = BackingTone.DEFAULT,
+    val widgetForecastMode: WidgetForecastMode = UserPreferencesRepository.DEFAULT_WIDGET_FORECAST_MODE,
     val widgetForecastDayOffset: Int = 0,
     val widgetDataFontSizeSp: Float = UserPreferencesRepository.DEFAULT_WIDGET_DATA_FONT_SP,
     val widgetSliderTransparencyPct: Int = UserPreferencesRepository.DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT,
@@ -80,6 +90,7 @@ class UserPreferencesRepository @Inject constructor(
     companion object {
         private val KEY_TEMP_UNIT = stringPreferencesKey("temp_unit")
         private val KEY_WIND_UNIT = stringPreferencesKey("wind_unit")
+        private val KEY_HORIZON_SCENE = stringPreferencesKey("horizon_scene")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_ACTIVE_LOCATION_ID = longPreferencesKey("active_location_id")
         private val KEY_GATEWAY_URL = stringPreferencesKey("gateway_base_url")
@@ -128,6 +139,7 @@ class UserPreferencesRepository @Inject constructor(
         private val KEY_WIDGET_DETAILS_TRANSPARENCY_PCT = intPreferencesKey("widget_details_transparency_pct")
         private val KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT = intPreferencesKey("widget_details_transparency_delta_pct")
         private val KEY_WIDGET_DETAILS_BACKING_TONE = stringPreferencesKey("widget_details_backing_tone")
+        private val KEY_WIDGET_FORECAST_MODE = stringPreferencesKey("widget_forecast_mode")
         private val KEY_WIDGET_DAY_OFFSET = intPreferencesKey("widget_forecast_day_offset")
         private val KEY_WIDGET_DATA_FONT_SP_F = floatPreferencesKey("widget_data_font_sp_f")
         private val KEY_WIDGET_SLIDER_TRANSPARENCY_PCT = intPreferencesKey("widget_slider_transparency_pct")
@@ -190,6 +202,9 @@ class UserPreferencesRepository @Inject constructor(
         const val DEFAULT_WIDGET_DATA_FONT_SP = 9.0f
 
         val DEFAULT_WIDGET_SLIDER_BACKING_TONE = BackingTone.DEFAULT
+        val DEFAULT_WIDGET_FORECAST_MODE = WidgetForecastMode.TEN_DAY
+        const val MAX_WIDGET_SCROLL_OFFSET = 24
+        val DEFAULT_HORIZON_SCENE = HorizonScene.MOUNTAIN
 
         internal fun migrateLegacyForecastDeltaToPct(legacyDelta: Int): Int {
             val safe = legacyDelta.safeClamp(-60, 60)
@@ -252,7 +267,23 @@ class UserPreferencesRepository @Inject constructor(
             longPreferencesKey("widget_loc_$appWidgetId")
     }
 
-    val preferencesFlow: Flow<AppPreferences> = dataStore.data.map { prefs ->
+    private val safeDataFlow: Flow<Preferences> = dataStore.data.catch { err ->
+        if (err is IOException) {
+            runCatching { File(context.filesDir, "datastore").mkdirs() }
+            emit(emptyPreferences())
+        } else {
+            throw err
+        }
+    }
+
+    private suspend fun safeEdit(transform: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        runCatching {
+            File(context.filesDir, "datastore").mkdirs()
+            dataStore.edit(transform)
+        }
+    }
+
+    val preferencesFlow: Flow<AppPreferences> = safeDataFlow.map { prefs ->
         val unit = runCatching {
             TempUnit.valueOf(prefs[KEY_TEMP_UNIT] ?: TempUnit.FAHRENHEIT.name)
         }.getOrDefault(TempUnit.FAHRENHEIT)
@@ -260,6 +291,10 @@ class UserPreferencesRepository @Inject constructor(
         val wind = runCatching {
             WindUnit.valueOf(prefs[KEY_WIND_UNIT] ?: WindUnit.MPH.name)
         }.getOrDefault(WindUnit.MPH)
+
+        val horizon = runCatching {
+            HorizonScene.valueOf(prefs[KEY_HORIZON_SCENE] ?: DEFAULT_HORIZON_SCENE.name)
+        }.getOrDefault(DEFAULT_HORIZON_SCENE)
 
         val theme = runCatching {
             ThemeMode.valueOf(prefs[KEY_THEME_MODE] ?: ThemeMode.SYSTEM.name)
@@ -385,8 +420,11 @@ class UserPreferencesRepository @Inject constructor(
                 ?: DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
             ).safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
 
-        // Widget 10-Day Forecast Slider
-        val safeDayOffset = (prefs[KEY_WIDGET_DAY_OFFSET] ?: 0).safeClamp(0, 5)
+        // Widget Hourly / 10-Day Forecast Slider
+        val widgetForecastMode = runCatching {
+            WidgetForecastMode.valueOf(prefs[KEY_WIDGET_FORECAST_MODE] ?: DEFAULT_WIDGET_FORECAST_MODE.name)
+        }.getOrDefault(DEFAULT_WIDGET_FORECAST_MODE)
+        val safeDayOffset = (prefs[KEY_WIDGET_DAY_OFFSET] ?: 0).safeClamp(0, MAX_WIDGET_SCROLL_OFFSET)
         val safeWidgetDataFontSp = (
             prefs[KEY_WIDGET_DATA_FONT_SP_F]
                 ?: prefs[KEY_WIDGET_DATA_FONT_DELTA_SP_LEGACY]?.let { LEGACY_BASE_FONT_SP + it.toFloat() }
@@ -406,6 +444,7 @@ class UserPreferencesRepository @Inject constructor(
         AppPreferences(
             tempUnit = unit,
             windUnit = wind,
+            horizonScene = horizon,
             themeMode = theme,
             activeLocationId = prefs[KEY_ACTIVE_LOCATION_ID] ?: -1L,
             gatewayBaseUrl = safeGateway,
@@ -432,6 +471,7 @@ class UserPreferencesRepository @Inject constructor(
             widgetDetailsFontSizeSp = safeWidgetDetailsFontSp,
             widgetDetailsTransparencyPct = safeWidgetDetailsTransparencyPct,
             widgetDetailsBackingTone = widgetDetailsTone,
+            widgetForecastMode = widgetForecastMode,
             widgetForecastDayOffset = safeDayOffset,
             widgetDataFontSizeSp = safeWidgetDataFontSp,
             widgetSliderTransparencyPct = safeWidgetSliderTransparencyPct,
@@ -442,24 +482,32 @@ class UserPreferencesRepository @Inject constructor(
     suspend fun getPreferencesOnce(): AppPreferences = preferencesFlow.first()
 
     suspend fun setTempUnit(unit: TempUnit) {
-        dataStore.edit { it[KEY_TEMP_UNIT] = unit.name }
+        safeEdit { it[KEY_TEMP_UNIT] = unit.name }
     }
 
     suspend fun setWindUnit(unit: WindUnit) {
-        dataStore.edit { it[KEY_WIND_UNIT] = unit.name }
+        safeEdit { it[KEY_WIND_UNIT] = unit.name }
+    }
+
+    suspend fun setHorizonScene(scene: HorizonScene) {
+        safeEdit { it[KEY_HORIZON_SCENE] = scene.name }
+    }
+
+    suspend fun resetHorizonSceneSection() {
+        safeEdit { it[KEY_HORIZON_SCENE] = DEFAULT_HORIZON_SCENE.name }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        dataStore.edit { it[KEY_THEME_MODE] = mode.name }
+        safeEdit { it[KEY_THEME_MODE] = mode.name }
     }
 
     // Full Screen Time & Date setters
     suspend fun setFullScreenShowTimeDisplay(enabled: Boolean) {
-        dataStore.edit { it[KEY_FULL_SCREEN_SHOW_TIME] = enabled }
+        safeEdit { it[KEY_FULL_SCREEN_SHOW_TIME] = enabled }
     }
 
     suspend fun setFullScreenDateDisplayPosition(position: DateDisplayPosition) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_FULL_SCREEN_DATE_POSITION] = position.name
             if (position != DateDisplayPosition.OFF) {
                 prefs[KEY_FULL_SCREEN_SHOW_TIME] = true
@@ -468,7 +516,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun adjustFullScreenTimeFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_FULL_SCREEN_TIME_FONT_SP_F]
                     ?: prefs[KEY_FULL_SCREEN_TIME_FONT_SP_LEGACY]?.toFloat()
@@ -481,16 +529,16 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setFullScreenTimeFontStyle(style: DisplayFontStyle) {
-        dataStore.edit { it[KEY_FULL_SCREEN_TIME_FONT_STYLE] = style.name }
+        safeEdit { it[KEY_FULL_SCREEN_TIME_FONT_STYLE] = style.name }
     }
 
     suspend fun setFullScreenTimeTextColorArgb(argb: Int) {
-        dataStore.edit { it[KEY_FULL_SCREEN_TIME_COLOR_ARGB] = argb or 0xFF000000.toInt() }
+        safeEdit { it[KEY_FULL_SCREEN_TIME_COLOR_ARGB] = argb or 0xFF000000.toInt() }
     }
 
     // Full Screen Temperature setters
     suspend fun adjustFullScreenTempFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_FULL_SCREEN_TEMP_FONT_SP_F]
                     ?: prefs[KEY_FULL_SCREEN_TEMP_FONT_SP_LEGACY]?.toFloat()
@@ -503,27 +551,27 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setFullScreenTempFontStyle(style: DisplayFontStyle) {
-        dataStore.edit { it[KEY_FULL_SCREEN_TEMP_FONT_STYLE] = style.name }
+        safeEdit { it[KEY_FULL_SCREEN_TEMP_FONT_STYLE] = style.name }
     }
 
     suspend fun setFullScreenTempTextColorArgb(argb: Int) {
-        dataStore.edit { it[KEY_FULL_SCREEN_TEMP_COLOR_ARGB] = argb or 0xFF000000.toInt() }
+        safeEdit { it[KEY_FULL_SCREEN_TEMP_COLOR_ARGB] = argb or 0xFF000000.toInt() }
     }
 
     // Full Screen Forecast setters
     suspend fun setForecastTransparencyPct(pct: Int) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_FORECAST_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
             prefs.remove(KEY_FORECAST_TRANSPARENCY_DELTA_PCT)
         }
     }
 
     suspend fun setForecastBackingTone(tone: BackingTone) {
-        dataStore.edit { it[KEY_FORECAST_BACKING_TONE] = tone.name }
+        safeEdit { it[KEY_FORECAST_BACKING_TONE] = tone.name }
     }
 
     suspend fun adjustForecastFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_FORECAST_FONT_SP_F]
                     ?: prefs[KEY_FORECAST_FONT_BOOST_SP_LEGACY]?.let { LEGACY_BASE_FONT_SP + it.toFloat() }
@@ -537,11 +585,11 @@ class UserPreferencesRepository @Inject constructor(
 
     // Widget Time & Date setters
     suspend fun setWidgetShowTimeDisplay(enabled: Boolean) {
-        dataStore.edit { it[KEY_WIDGET_SHOW_TIME] = enabled }
+        safeEdit { it[KEY_WIDGET_SHOW_TIME] = enabled }
     }
 
     suspend fun setWidgetDateDisplayPosition(position: DateDisplayPosition) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_DATE_POSITION] = position.name
             if (position != DateDisplayPosition.OFF) {
                 prefs[KEY_WIDGET_SHOW_TIME] = true
@@ -550,7 +598,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun adjustWidgetTimeFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_WIDGET_TIME_FONT_SP_F]
                     ?: prefs[KEY_WIDGET_TIME_FONT_SP_LEGACY]?.toFloat()
@@ -564,15 +612,15 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setWidgetTimeFontStyle(style: DisplayFontStyle) {
-        dataStore.edit { it[KEY_WIDGET_TIME_FONT_STYLE] = style.name }
+        safeEdit { it[KEY_WIDGET_TIME_FONT_STYLE] = style.name }
     }
 
     suspend fun setWidgetTimeTextColorArgb(argb: Int) {
-        dataStore.edit { it[KEY_WIDGET_TIME_COLOR_ARGB] = argb or 0xFF000000.toInt() }
+        safeEdit { it[KEY_WIDGET_TIME_COLOR_ARGB] = argb or 0xFF000000.toInt() }
     }
 
     suspend fun setWidgetTimeTransparencyPct(pct: Int) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_TIME_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
             prefs.remove(KEY_WIDGET_TIME_TRANSPARENCY_DELTA_PCT)
         }
@@ -580,7 +628,7 @@ class UserPreferencesRepository @Inject constructor(
 
     // Widget Temperature setters
     suspend fun adjustWidgetTempFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_WIDGET_TEMP_FONT_SP_F]
                     ?: prefs[KEY_WIDGET_TEMP_FONT_SIZE_SP_LEGACY]?.toFloat()
@@ -593,16 +641,16 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setWidgetTempFontStyle(style: DisplayFontStyle) {
-        dataStore.edit { it[KEY_WIDGET_TEMP_FONT_STYLE] = style.name }
+        safeEdit { it[KEY_WIDGET_TEMP_FONT_STYLE] = style.name }
     }
 
     suspend fun setWidgetTempTextColorArgb(argb: Int) {
-        dataStore.edit { it[KEY_WIDGET_TEMP_TEXT_COLOR_ARGB] = argb or 0xFF000000.toInt() }
+        safeEdit { it[KEY_WIDGET_TEMP_TEXT_COLOR_ARGB] = argb or 0xFF000000.toInt() }
     }
 
     // Widget Details Below Temp setters
     suspend fun adjustWidgetDetailsFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (prefs[KEY_WIDGET_DETAILS_FONT_SP_F] ?: DEFAULT_WIDGET_DETAILS_FONT_SP)
                 .snapHalfSp()
                 .safeClamp(MIN_WIDGET_DETAILS_FONT_SP, MAX_WIDGET_DETAILS_FONT_SP)
@@ -613,24 +661,31 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setWidgetDetailsTransparencyPct(pct: Int) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
             prefs.remove(KEY_WIDGET_DETAILS_TRANSPARENCY_DELTA_PCT)
         }
     }
 
     suspend fun setWidgetDetailsBackingTone(tone: BackingTone) {
-        dataStore.edit { it[KEY_WIDGET_DETAILS_BACKING_TONE] = tone.name }
+        safeEdit { it[KEY_WIDGET_DETAILS_BACKING_TONE] = tone.name }
     }
 
-    // Widget 10-Day Slider setters
+    // Widget Hourly / 10-Day Slider setters
+    suspend fun setWidgetForecastMode(mode: WidgetForecastMode) {
+        safeEdit { prefs ->
+            prefs[KEY_WIDGET_FORECAST_MODE] = mode.name
+            prefs[KEY_WIDGET_DAY_OFFSET] = 0
+        }
+    }
+
     suspend fun setWidgetForecastDayOffset(offset: Int) {
-        val clamped = offset.safeClamp(0, 5)
-        dataStore.edit { it[KEY_WIDGET_DAY_OFFSET] = clamped }
+        val clamped = offset.safeClamp(0, MAX_WIDGET_SCROLL_OFFSET)
+        safeEdit { it[KEY_WIDGET_DAY_OFFSET] = clamped }
     }
 
     suspend fun adjustWidgetDataFontSize(deltaSp: Float) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val current = (
                 prefs[KEY_WIDGET_DATA_FONT_SP_F]
                     ?: prefs[KEY_WIDGET_DATA_FONT_DELTA_SP_LEGACY]?.let { LEGACY_BASE_FONT_SP + it.toFloat() }
@@ -643,26 +698,26 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setWidgetSliderTransparencyPct(pct: Int) {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_PCT] = pct.safeClamp(MIN_TRANSPARENCY_PCT, MAX_TRANSPARENCY_PCT)
             prefs.remove(KEY_WIDGET_SLIDER_TRANSPARENCY_DELTA_PCT)
         }
     }
 
     suspend fun setWidgetSliderBackingTone(tone: BackingTone) {
-        dataStore.edit { it[KEY_WIDGET_SLIDER_BACKING_TONE] = tone.name }
+        safeEdit { it[KEY_WIDGET_SLIDER_BACKING_TONE] = tone.name }
     }
 
     // Atomic Section Reset-to-Default handlers (all 8 customizable Settings sections)
     suspend fun resetGeneralUnitsSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_TEMP_UNIT] = TempUnit.FAHRENHEIT.name
             prefs[KEY_WIND_UNIT] = WindUnit.MPH.name
         }
     }
 
     suspend fun resetFullScreenForecastThemeSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_THEME_MODE] = ThemeMode.SYSTEM.name
             prefs[KEY_FORECAST_BACKING_TONE] = BackingTone.DEFAULT.name
             prefs[KEY_FORECAST_TRANSPARENCY_PCT] = DEFAULT_FORECAST_TRANSPARENCY_PCT
@@ -673,7 +728,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetFullScreenTempSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_FULL_SCREEN_TEMP_FONT_SP_F] = DEFAULT_FULL_SCREEN_TEMP_FONT_SP
             prefs[KEY_FULL_SCREEN_TEMP_FONT_STYLE] = DEFAULT_FULL_SCREEN_TEMP_FONT_STYLE.name
             prefs[KEY_FULL_SCREEN_TEMP_COLOR_ARGB] = DisplayTextColor.WHITE.argb
@@ -682,7 +737,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetFullScreenTimeSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_FULL_SCREEN_SHOW_TIME] = DEFAULT_FULL_SCREEN_SHOW_TIME
             prefs[KEY_FULL_SCREEN_DATE_POSITION] = DEFAULT_FULL_SCREEN_DATE_POSITION.name
             prefs[KEY_FULL_SCREEN_TIME_FONT_SP_F] = DEFAULT_TIME_FONT_SP
@@ -693,7 +748,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetWidgetDetailsSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_DETAILS_FONT_SP_F] = DEFAULT_WIDGET_DETAILS_FONT_SP
             prefs[KEY_WIDGET_DETAILS_BACKING_TONE] = BackingTone.DEFAULT.name
             prefs[KEY_WIDGET_DETAILS_TRANSPARENCY_PCT] = DEFAULT_WIDGET_DETAILS_TRANSPARENCY_PCT
@@ -702,7 +757,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetWidgetSliderSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_DATA_FONT_SP_F] = DEFAULT_WIDGET_DATA_FONT_SP
             prefs[KEY_WIDGET_SLIDER_BACKING_TONE] = DEFAULT_WIDGET_SLIDER_BACKING_TONE.name
             prefs[KEY_WIDGET_SLIDER_TRANSPARENCY_PCT] = DEFAULT_WIDGET_SLIDER_TRANSPARENCY_PCT
@@ -712,7 +767,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetWidgetTempSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_TEMP_FONT_SP_F] = DEFAULT_WIDGET_TEMP_FONT_SP
             prefs[KEY_WIDGET_TEMP_FONT_STYLE] = DEFAULT_WIDGET_TEMP_FONT_STYLE.name
             prefs[KEY_WIDGET_TEMP_TEXT_COLOR_ARGB] = DEFAULT_WIDGET_TEMP_COLOR_ARGB
@@ -722,7 +777,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun resetWidgetTimeSection() {
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             prefs[KEY_WIDGET_SHOW_TIME] = DEFAULT_WIDGET_SHOW_TIME
             prefs[KEY_WIDGET_DATE_POSITION] = DEFAULT_WIDGET_DATE_POSITION.name
             prefs[KEY_WIDGET_TIME_FONT_SP_F] = DEFAULT_WIDGET_TIME_FONT_SP
@@ -741,7 +796,7 @@ class UserPreferencesRepository @Inject constructor(
     }
 
     suspend fun setActiveLocationId(locationId: Long) {
-        dataStore.edit { it[KEY_ACTIVE_LOCATION_ID] = locationId }
+        safeEdit { it[KEY_ACTIVE_LOCATION_ID] = locationId }
     }
 
     suspend fun setGatewayBaseUrl(url: String) {
@@ -749,35 +804,35 @@ class UserPreferencesRepository @Inject constructor(
             is InputSecurityValidator.GatewayValidationResult.Valid -> res.normalizedUrl
             is InputSecurityValidator.GatewayValidationResult.Invalid -> ""
         }
-        dataStore.edit { it[KEY_GATEWAY_URL] = safeUrl }
+        safeEdit { it[KEY_GATEWAY_URL] = safeUrl }
     }
 
     suspend fun setWidgetLocation(appWidgetId: Int, locationId: Long) {
-        dataStore.edit { it[widgetBindingKey(appWidgetId)] = locationId }
+        safeEdit { it[widgetBindingKey(appWidgetId)] = locationId }
     }
 
     suspend fun getWidgetLocation(appWidgetId: Int): Long {
-        val prefs = dataStore.data.first()
+        val prefs = safeDataFlow.first()
         return prefs[widgetBindingKey(appWidgetId)] ?: FOLLOW_PRIMARY_LOCATION
     }
 
     suspend fun clearWidgetLocation(appWidgetId: Int) {
-        dataStore.edit { it.remove(widgetBindingKey(appWidgetId)) }
+        safeEdit { it.remove(widgetBindingKey(appWidgetId)) }
     }
 
     suspend fun isInitialSeedDone(): Boolean {
-        val prefs = dataStore.data.first()
+        val prefs = safeDataFlow.first()
         return prefs[KEY_INITIAL_SEED_DONE] ?: false
     }
 
     suspend fun markInitialSeedDone() {
-        dataStore.edit { it[KEY_INITIAL_SEED_DONE] = true }
+        safeEdit { it[KEY_INITIAL_SEED_DONE] = true }
     }
 
     suspend fun tryConsumeApiBudget(): Boolean {
         val today = LocalDate.now().toEpochDay()
         var allowed = true
-        dataStore.edit { prefs ->
+        safeEdit { prefs ->
             val recordedDay = prefs[KEY_BUDGET_EPOCH_DAY] ?: -1L
             val count = if (recordedDay == today) (prefs[KEY_BUDGET_CALLS] ?: 0) else 0
             if (count >= DAILY_PROVIDER_CALL_BUDGET) {

@@ -61,6 +61,7 @@ import com.crowinnovations.skypulseweather.domain.CelestialTimeResolver
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.SavedLocation
@@ -68,8 +69,11 @@ import com.crowinnovations.skypulseweather.domain.SolarPhase
 import com.crowinnovations.skypulseweather.domain.TempUnit
 import com.crowinnovations.skypulseweather.domain.WeatherCondition
 import com.crowinnovations.skypulseweather.domain.WeatherSnapshot
+import com.crowinnovations.skypulseweather.domain.WidgetForecastMode
 import com.crowinnovations.skypulseweather.domain.WindUnit
 import com.crowinnovations.skypulseweather.domain.safeClamp
+import com.crowinnovations.skypulseweather.ui.components.HorizonSceneRenderer
+import com.crowinnovations.skypulseweather.ui.components.SolarSkyRenderer
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -117,18 +121,20 @@ internal data class WidgetDataModel(
     val solarElevation: Float = 1.0f,
     val solarPhase: SolarPhase = SolarPhase.DAY,
     val twilightIntensity: Float = 0f,
+    val horizonVisibility: Float = 0f,
     val solarEventLine: String = "",
     val nextTransitionEpochMillis: Long = 0L,
     val hasTornadoWarning: Boolean,
     val moonPhase: MoonPhaseInfo,
     val fetchedAtMillis: Long,
-    val days: List<WidgetDayUi>
+    val days: List<WidgetDayUi>,
+    val hours: List<WidgetDayUi> = emptyList()
 )
 
 /**
  * Publishes exact-sized Jetpack Glance `RemoteViews` for all SkyPulse widget receivers
  * (`5x3`, `5x2`, `4x2`, `2x2`, `2x1`, `1x1`) and attaches the root-level `RemoteCollectionItems` adapter
- * onto `R.id.widget_ten_day_list` so the 10-day forecast row can be swiped right and left natively.
+ * onto `R.id.widget_ten_day_list` so the Hourly or 10-Day forecast row can be swiped right and left natively.
  */
 object WeatherWidgetPublisher {
 
@@ -136,6 +142,8 @@ object WeatherWidgetPublisher {
     const val EXTRA_LOCATION_ID = "extra_location_id"
     const val ACTION_SCROLL_FORECAST = "com.crowinnovations.skypulseweather.ACTION_SCROLL_FORECAST"
     const val EXTRA_TARGET_OFFSET = "extra_target_day_offset"
+    const val ACTION_SET_FORECAST_MODE = "com.crowinnovations.skypulseweather.ACTION_SET_FORECAST_MODE"
+    const val EXTRA_FORECAST_MODE = "extra_forecast_mode"
     const val ACTION_SOLAR_TRANSITION = "com.crowinnovations.skypulseweather.ACTION_SOLAR_TRANSITION"
     const val ACTION_NOOP_SLIDER_TAP = "com.crowinnovations.skypulseweather.ACTION_NOOP_SLIDER_TAP"
     const val EXTRA_NOOP_DAY_INDEX = "extra_noop_day_index"
@@ -154,7 +162,8 @@ object WeatherWidgetPublisher {
 
     suspend fun publishAll(
         context: Context,
-        explicitScrollOffset: Int? = null
+        explicitScrollOffset: Int? = null,
+        explicitForecastMode: WidgetForecastMode? = null
     ) = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val manager = AppWidgetManager.getInstance(appContext)
@@ -164,7 +173,7 @@ object WeatherWidgetPublisher {
             }.getOrDefault(emptyList())
         }.distinct()
         if (allIds.isNotEmpty()) {
-            publishIds(appContext, allIds.toIntArray(), explicitScrollOffset)
+            publishIds(appContext, allIds.toIntArray(), explicitScrollOffset, explicitForecastMode)
         }
     }
 
@@ -172,7 +181,8 @@ object WeatherWidgetPublisher {
     suspend fun publishIds(
         context: Context,
         appWidgetIds: IntArray,
-        explicitScrollOffset: Int? = null
+        explicitScrollOffset: Int? = null,
+        explicitForecastMode: WidgetForecastMode? = null
     ) = withContext(Dispatchers.IO) {
         if (appWidgetIds.isEmpty()) return@withContext
         val appContext = context.applicationContext
@@ -181,8 +191,14 @@ object WeatherWidgetPublisher {
             WidgetEntryPoint::class.java
         )
         val repository = entryPoint.weatherRepository()
-        val (locations, weatherMap, prefs) = repository.getWidgetInitialState()
-        val activeScrollOffset = (explicitScrollOffset ?: prefs.widgetForecastDayOffset).safeClamp(0, 5)
+        val (locations, weatherMap, rawPrefs) = repository.getWidgetInitialState()
+        val prefs = if (explicitForecastMode != null) {
+            rawPrefs.copy(widgetForecastMode = explicitForecastMode)
+        } else {
+            rawPrefs
+        }
+        val activeScrollOffset = (explicitScrollOffset ?: prefs.widgetForecastDayOffset)
+            .safeClamp(0, UserPreferencesRepository.MAX_WIDGET_SCROLL_OFFSET)
 
         val chosenLocation = locations.firstOrNull { it.id == prefs.activeLocationId }
             ?: locations.firstOrNull()
@@ -256,7 +272,19 @@ object WeatherWidgetPublisher {
         safeFontScale: Float,
         launchIntent: Intent
     ): RemoteViews {
-        val isLargeForecastMode = wDp > 212f && hDp >= 145f && model.days.isNotEmpty()
+        val effectiveForecastMode = if (
+            prefs.widgetForecastMode == WidgetForecastMode.HOURLY && model.hours.isNotEmpty()
+        ) {
+            WidgetForecastMode.HOURLY
+        } else {
+            WidgetForecastMode.TEN_DAY
+        }
+        val activeStripItems = if (effectiveForecastMode == WidgetForecastMode.HOURLY) {
+            model.hours
+        } else {
+            model.days
+        }
+        val isLargeForecastMode = wDp > 212f && hDp >= 145f && activeStripItems.isNotEmpty()
         val isTall = hDp >= 225f
         val isCompactHeight = !isTall
         val topPadFloat = if (wDp < 108f) 4f else if (isCompactHeight) 5f else 6f
@@ -314,7 +342,7 @@ object WeatherWidgetPublisher {
             else -> {
                 val extraHeaderFooterDp = sliderLayoutDelta.coerceAtLeast(0f) * 2.0f
                 val tenDayOverhead = stripHeightFloat +
-                    (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
+                    (if (activeStripItems.isNotEmpty()) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
                 val alertOverhead = if (isTall && model.alertSummary != null) 28f else 0f
                 val minTelemetryAndHeroH = ((if (isCompactHeight) 98f else 130f) + detailsLayoutDelta * 5.5f).coerceAtLeast(80f)
                 val budget = (hDp - topPadFloat * 2f - tenDayOverhead - alertOverhead - minTelemetryAndHeroH)
@@ -373,7 +401,7 @@ object WeatherWidgetPublisher {
         val extraHeaderFooterStageDp = sliderLayoutDelta.coerceAtLeast(0f) * 1.8f
         val maxMoonBottomFraction = if (isLargeForecastMode) {
             val tenDayH = stripHeightFloat +
-                (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterStageDp else 10f)
+                (if (activeStripItems.isNotEmpty()) (if (isTall) 35f else 28f) + extraHeaderFooterStageDp else 10f)
             val alertH = if (isTall && model.alertSummary != null) 29f else 0f
             val moonPhaseLabelH = if (!model.isDay) (16f + detailsLayoutDelta * 1.2f).coerceAtLeast(11f) else 0f
             val maxBottomDp = (hDp - topPadFloat - tenDayH - alertH - moonPhaseLabelH - 6f)
@@ -385,7 +413,7 @@ object WeatherWidgetPublisher {
 
         val horizonFraction = if (isLargeForecastMode) {
             val tenDayActualH = stripHeightFloat +
-                (if (model.days.size > 5) (if (isTall) 28f else 23f) + extraHeaderFooterStageDp else 8f)
+                (if (activeStripItems.isNotEmpty()) (if (isTall) 28f else 23f) + extraHeaderFooterStageDp else 8f)
             ((hDp - 4f - tenDayActualH) / hDp.coerceAtLeast(80f))
                 .safeClamp(topReservedFraction + 0.25f, 0.80f)
         } else {
@@ -405,6 +433,8 @@ object WeatherWidgetPublisher {
             solarElevation = model.solarElevation,
             solarPhase = model.solarPhase,
             twilightIntensity = model.twilightIntensity,
+            horizonVisibility = model.horizonVisibility,
+            horizonScene = prefs.horizonScene,
             widthPx = targetW,
             heightPx = targetH,
             topReservedFraction = topReservedFraction,
@@ -425,7 +455,10 @@ object WeatherWidgetPublisher {
                 cloudCoverPercent = model.cloudCoverPercent,
                 widthPx = targetW,
                 heightPx = targetH,
-                topReservedFraction = topReservedFraction
+                topReservedFraction = topReservedFraction,
+                horizonVisibility = model.horizonVisibility,
+                horizonScene = prefs.horizonScene,
+                baseHorizonFraction = horizonFraction
             )
             val sunRayFrames = WidgetBitmapRenderer.renderSolarRayFrames(
                 condition = model.condition,
@@ -433,12 +466,58 @@ object WeatherWidgetPublisher {
                 hasTornadoWarning = model.hasTornadoWarning,
                 dayProgress = model.dayProgress,
                 solarElevation = model.solarElevation,
+                horizonVisibility = model.horizonVisibility,
+                horizonScene = prefs.horizonScene,
                 widthPx = targetW,
                 heightPx = targetH,
                 topReservedFraction = topReservedFraction,
                 topBarTransparencyPct = prefs.widgetTimeTransparencyPct,
                 horizonFraction = horizonFraction
             )
+            val isStormWidget = model.condition == WeatherCondition.RAIN ||
+                model.condition == WeatherCondition.DRIZZLE ||
+                model.condition == WeatherCondition.THUNDERSTORM
+            val beachWaveFrames = if (
+                model.isDay && !model.hasTornadoWarning && !isStormWidget &&
+                model.condition != WeatherCondition.SNOW &&
+                prefs.horizonScene == HorizonScene.BEACH &&
+                model.horizonVisibility > 0.05f
+            ) {
+                val effHoriz = HorizonSceneRenderer.resolveEffectiveSolarHorizonFraction(
+                    scene = prefs.horizonScene,
+                    horizonVisibility = model.horizonVisibility,
+                    w = targetW.toFloat(),
+                    h = targetH.toFloat(),
+                    topReservedFraction = topReservedFraction,
+                    baseHorizonFraction = horizonFraction
+                )
+                val sunArc = SolarSkyRenderer.computeSolarArcPosition(
+                    w = targetW.toFloat(),
+                    h = targetH.toFloat(),
+                    dayProgress = model.dayProgress,
+                    solarElevation = model.solarElevation,
+                    topReservedFraction = topReservedFraction,
+                    horizonFraction = effHoriz
+                )
+                HorizonSceneRenderer.renderWidgetBeachWaveFrames(
+                    context = context,
+                    horizonVisibility = if (
+                        model.condition == WeatherCondition.OVERCAST ||
+                        model.condition == WeatherCondition.FOG
+                    ) {
+                        model.horizonVisibility * 0.90f
+                    } else {
+                        model.horizonVisibility
+                    },
+                    sunXFrac = (sunArc.sunX / targetW.coerceAtLeast(1).toFloat()).safeClamp(0.20f, 0.90f),
+                    widthPx = targetW,
+                    heightPx = targetH,
+                    topReservedFraction = topReservedFraction,
+                    baseHorizonFraction = horizonFraction
+                )
+            } else {
+                null
+            }
             val fallingRainCurtain = WidgetBitmapRenderer.renderSeamlessFallingRainCurtain(
                 condition = model.condition,
                 hasTornadoWarning = model.hasTornadoWarning,
@@ -446,7 +525,7 @@ object WeatherWidgetPublisher {
                 widthPx = targetW,
                 heightPx = targetH
             )
-            if (cloudFrames == null && sunRayFrames == null && fallingRainCurtain == null) {
+            if (cloudFrames == null && sunRayFrames == null && fallingRainCurtain == null && beachWaveFrames == null) {
                 null
             } else {
                 RemoteViews(context.packageName, R.layout.widget_cloud_motion).apply {
@@ -474,6 +553,15 @@ object WeatherWidgetPublisher {
                         setImageViewBitmap(R.id.widget_rain_splash_frame_2, fallingRainCurtain)
                     } else {
                         setViewVisibility(R.id.widget_rain_splash_flipper, View.GONE)
+                    }
+
+                    if (beachWaveFrames != null) {
+                        setViewVisibility(R.id.widget_ocean_wave_flipper, View.VISIBLE)
+                        setImageViewBitmap(R.id.widget_ocean_wave_frame_1, beachWaveFrames.first)
+                        setImageViewBitmap(R.id.widget_ocean_wave_frame_2, beachWaveFrames.second)
+                        setImageViewBitmap(R.id.widget_ocean_wave_frame_3, beachWaveFrames.third)
+                    } else {
+                        setViewVisibility(R.id.widget_ocean_wave_flipper, View.GONE)
                     }
                 }
             }
@@ -516,10 +604,12 @@ object WeatherWidgetPublisher {
 
         val rootRv = compositionResult.remoteViews
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && useNativeSwipeStrip) {
+            val stableIdBase = if (effectiveForecastMode == WidgetForecastMode.HOURLY) 2_000L else 1_000L
             attachSwipeableTenDayAdapterToRoot(
                 context = context,
                 rootRv = rootRv,
-                days = model.days,
+                days = activeStripItems,
+                stableIdBase = stableIdBase,
                 stripWidthDp = stripWidthDp,
                 stripHeightDp = stripHeightFloat,
                 selectedSliderFontSp = safeSliderFontSp,
@@ -793,10 +883,9 @@ private fun autoFitWidgetLineSp(
     return scaled.safeClamp(shrinkFloorVirtual, targetVirtual)
 }
 
-private fun autoFitBalancedTenDayHeaderSp(
+private fun autoFitWidgetForecastHeaderSp(
     context: Context,
     leftText: String,
-    centerText: String,
     rightPillText: String,
     innerHeaderWidthDp: Float,
     desiredPhysicalSp: Float,
@@ -810,29 +899,43 @@ private fun autoFitBalancedTenDayHeaderSp(
         hostResizeRatio = hostResizeRatio
     )
     val safeAvailW = innerHeaderWidthDp.coerceAtLeast(110f)
-    val leftW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+    val leftW = if (leftText.isNotEmpty()) {
+        WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+            context = context,
+            text = leftText,
+            virtualFontSizeSp = targetVirtual,
+            fontScale = fontScale
+        )
+    } else {
+        0f
+    }
+    val hourlyW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
         context = context,
-        text = leftText,
+        text = WidgetForecastMode.HOURLY.label,
         virtualFontSizeSp = targetVirtual,
         fontScale = fontScale
     )
-    val centerW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+    val tenDayW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
         context = context,
-        text = centerText,
+        text = WidgetForecastMode.TEN_DAY.label,
         virtualFontSizeSp = targetVirtual,
         fontScale = fontScale
     )
-    val rightTextW = WidgetBitmapRenderer.measureTightBoldTextWidthDp(
-        context = context,
-        text = rightPillText,
-        virtualFontSizeSp = targetVirtual,
-        fontScale = fontScale
-    )
-    val leftDenom = (2f * leftW + centerW).coerceAtLeast(1f)
-    val rightDenom = (2f * rightTextW + centerW).coerceAtLeast(1f)
-    val scaleLeft = (safeAvailW - 10f).coerceAtLeast(48f) / leftDenom
-    val scaleRight = (safeAvailW - 38f).coerceAtLeast(42f) / rightDenom
-    val scale = minOf(1f, scaleLeft, scaleRight)
+    val rightTextW = if (rightPillText.isNotEmpty()) {
+        WidgetBitmapRenderer.measureTightBoldTextWidthDp(
+            context = context,
+            text = rightPillText,
+            virtualFontSizeSp = targetVirtual,
+            fontScale = fontScale
+        )
+    } else {
+        0f
+    }
+    // Pill horizontal paddings (16 + 16 + 14 = 46dp) + 8dp gap between Hourly & 10-Day + 16dp side clearances
+    val fixedOverheadDp = 70f
+    val availForTextDp = (safeAvailW - fixedOverheadDp).coerceAtLeast(48f)
+    val totalTextW = (leftW + hourlyW + tenDayW + rightTextW).coerceAtLeast(1f)
+    val scale = minOf(1f, availForTextDp / totalTextW)
     if (scale >= 0.999f) return targetVirtual
     return (targetVirtual * scale).safeClamp(shrinkFloorVirtual, targetVirtual)
 }
@@ -911,6 +1014,7 @@ private fun attachSwipeableTenDayAdapterToRoot(
     context: Context,
     rootRv: RemoteViews,
     days: List<WidgetDayUi>,
+    stableIdBase: Long = 1_000L,
     stripWidthDp: Float,
     stripHeightDp: Float,
     selectedSliderFontSp: Float,
@@ -1040,7 +1144,7 @@ private fun attachSwipeableTenDayAdapterToRoot(
             }
             setOnClickFillInIntent(R.id.day_item_root, fillIn)
         }
-        builder.addItem(idx.toLong(), itemRv)
+        builder.addItem(stableIdBase + idx.toLong(), itemRv)
     }
 
     val noopTemplateIntent = Intent(context, NoopSliderBroadcastReceiver::class.java).apply {
@@ -1055,10 +1159,11 @@ private fun attachSwipeableTenDayAdapterToRoot(
         noopFlags
     )
 
+    val actualVisibleCols = (stripWidthDp / colWidthDp.coerceAtLeast(1f)).toInt().safeClamp(1, visibleSlotCount)
     val targetAdapterPosition = if (scrollOffset <= 0) {
         0
     } else {
-        (scrollOffset + visibleSlotCount - 1).safeClamp(0, (days.size - 1).coerceAtLeast(0))
+        (scrollOffset + actualVisibleCols - 1).safeClamp(0, (days.size - 1).coerceAtLeast(0))
     }
     rootRv.setPendingIntentTemplate(R.id.widget_ten_day_list, noopTemplatePendingIntent)
     rootRv.setRemoteAdapter(R.id.widget_ten_day_list, builder.build())
@@ -1148,7 +1253,7 @@ internal fun buildWidgetDataModel(
     val glyphCache = mutableMapOf<WeatherCondition, Bitmap>()
     val dayItems = liveSnap.daily.take(10).map { d ->
         val glyph = glyphCache.getOrPut(d.condition) {
-            WidgetBitmapRenderer.renderMiniGlyph(context, d.condition, 72)
+            WidgetBitmapRenderer.renderMiniGlyph(context, d.condition, 72, celestial.moonPhase)
         }
         val hiVal = tempUnit.convert(d.highCelsius)
         val loVal = tempUnit.convert(d.lowCelsius)
@@ -1158,6 +1263,18 @@ internal fun buildWidgetDataModel(
             highLowLabel = "${hiVal}° / ${loVal}°",
             precipPercent = d.precipProbability.safeClamp(0, 100),
             showRainPercentBesideCloud = d.showRainPercentBesideCloud
+        )
+    }
+    val hourItems = liveSnap.hourly.take(24).map { h ->
+        val glyph = glyphCache.getOrPut(h.condition) {
+            WidgetBitmapRenderer.renderMiniGlyph(context, h.condition, 72, celestial.moonPhase)
+        }
+        WidgetDayUi(
+            dateDayLabel = h.displayHour,
+            glyph = glyph,
+            highLowLabel = tempUnit.format(h.tempCelsius),
+            precipPercent = h.precipProbability.safeClamp(0, 100),
+            showRainPercentBesideCloud = h.showRainPercentBesideCloud
         )
     }
 
@@ -1188,12 +1305,14 @@ internal fun buildWidgetDataModel(
         solarElevation = celestial.solarElevation,
         solarPhase = celestial.solarPhase,
         twilightIntensity = celestial.twilightIntensity,
+        horizonVisibility = celestial.horizonVisibility,
         solarEventLine = celestial.nextSolarEventLabel,
         nextTransitionEpochMillis = celestial.nextTransitionEpochMillis,
         hasTornadoWarning = liveSnap.hasTornadoWarning,
         moonPhase = celestial.moonPhase,
         fetchedAtMillis = liveSnap.fetchedAtMillis,
-        days = dayItems
+        days = dayItems,
+        hours = hourItems
     )
 }
 
@@ -1210,6 +1329,14 @@ private fun createScrollForecastBroadcastIntent(context: Context, targetOffset: 
         action = WeatherWidgetPublisher.ACTION_SCROLL_FORECAST
         data = Uri.parse("skypulse://widget/scroll/$targetOffset")
         putExtra(WeatherWidgetPublisher.EXTRA_TARGET_OFFSET, targetOffset)
+    }
+}
+
+private fun createSetForecastModeBroadcastIntent(context: Context, mode: WidgetForecastMode): Intent {
+    return Intent(context, WeatherGlanceReceiver::class.java).apply {
+        action = WeatherWidgetPublisher.ACTION_SET_FORECAST_MODE
+        data = Uri.parse("skypulse://widget/mode/${mode.name}")
+        putExtra(WeatherWidgetPublisher.EXTRA_FORECAST_MODE, mode.name)
     }
 }
 
@@ -1711,9 +1838,21 @@ private fun WidgetCardSurface(
                 }
             }
 
-            // 4. 5×2 / 4×2 / 4×3 Full Forecast Card with Horizontally Swipeable 10-Day Forecast Strip
+            // 4. 5×2 / 4×2 / 4×3 Full Forecast Card with Horizontally Swipeable Hourly / 10-Day Forecast Strip
             else -> {
-                val showTenDayStrip = heightDp >= 145f && model.days.isNotEmpty()
+                val effectiveForecastMode = if (
+                    prefs.widgetForecastMode == WidgetForecastMode.HOURLY && model.hours.isNotEmpty()
+                ) {
+                    WidgetForecastMode.HOURLY
+                } else {
+                    WidgetForecastMode.TEN_DAY
+                }
+                val activeStripItems = if (effectiveForecastMode == WidgetForecastMode.HOURLY) {
+                    model.hours
+                } else {
+                    model.days
+                }
+                val showTenDayStrip = heightDp >= 145f && activeStripItems.isNotEmpty()
                 val isTall = heightDp >= 225f
                 val isCompactHeight = !isTall
                 val topPadFloat = if (isCompactHeight) 5f else 6f
@@ -1761,7 +1900,7 @@ private fun WidgetCardSurface(
                 val extraHeaderFooterDp = sliderLayoutDelta.coerceAtLeast(0f) * 2.0f
                 val stripSectionOverhead = if (showTenDayStrip) {
                     stripHeightFloat +
-                        (if (model.days.size > 5) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
+                        (if (activeStripItems.isNotEmpty()) (if (isTall) 35f else 28f) + extraHeaderFooterDp else 10f)
                 } else {
                     0f
                 }
@@ -1884,7 +2023,7 @@ private fun WidgetCardSurface(
 
                 val actualStripOverhead = if (showTenDayStrip) {
                     stripHeightFloat +
-                        (if (model.days.size > 5) (if (isTall) 28f else 23f) + extraHeaderFooterDp else 8f)
+                        (if (activeStripItems.isNotEmpty()) (if (isTall) 28f else 23f) + extraHeaderFooterDp else 8f)
                 } else {
                     0f
                 }
@@ -1918,14 +2057,14 @@ private fun WidgetCardSurface(
                 }
 
                 val fallbackSlots = if (sliderLayoutDelta >= 3f && stripWidthFloat < 340f) {
-                    minOf(4, model.days.size)
+                    minOf(4, activeStripItems.size)
                 } else {
-                    minOf(5, model.days.size)
+                    minOf(5, activeStripItems.size)
                 }
                 val visibleCount = fallbackSlots.coerceAtLeast(1)
-                val maxOffset = (model.days.size - visibleCount).coerceAtLeast(0)
+                val maxOffset = (activeStripItems.size - visibleCount).coerceAtLeast(0)
                 val safeOffset = dayOffset.safeClamp(0, maxOffset)
-                val visibleDays = model.days.drop(safeOffset).take(visibleCount)
+                val visibleDays = activeStripItems.drop(safeOffset).take(visibleCount)
                 val canScrollLeft = safeOffset > 0
                 val canScrollRight = safeOffset < maxOffset
                 val nextLeftOffset = (safeOffset - visibleCount).coerceAtLeast(0)
@@ -1966,14 +2105,16 @@ private fun WidgetCardSurface(
                     hostResizeRatio = hostResizeRatio,
                     fontScale = fontScale
                 ).sp
-                val headerCenterTitle = "10-Day Forecast"
-                val headerRightPillLabel = if (canScrollRight) "Next 5 ›" else "‹ First 5"
-                val tenDayHeaderSp = autoFitBalancedTenDayHeaderSp(
+                val headerRightPillLabel = if (activeStripItems.size > visibleCount) {
+                    if (canScrollRight) "Next 5 ›" else "‹ First 5"
+                } else {
+                    ""
+                }
+                val tenDayHeaderSp = autoFitWidgetForecastHeaderSp(
                     context = context,
                     leftText = model.solarEventLine,
-                    centerText = headerCenterTitle,
                     rightPillText = headerRightPillLabel,
-                    innerHeaderWidthDp = (stripWidthFloat - 16f).coerceAtLeast(120f),
+                    innerHeaderWidthDp = stripWidthFloat.coerceAtLeast(120f),
                     desiredPhysicalSp = (safeSliderFontSp + 0.1f).safeClamp(7.0f, 14.5f),
                     minReadablePhysicalSp = 5.8f,
                     hostResizeRatio = hostResizeRatio,
@@ -2277,7 +2418,7 @@ private fun WidgetCardSurface(
                         }
                     }
 
-                    // 4. Bottom 10-Day Forecast Strip with customizable Backing Tone & Transparency
+                    // 4. Bottom Hourly / 10-Day Forecast Strip with customizable Backing Tone & Transparency
                     if (showTenDayStrip) {
                         Spacer(modifier = GlanceModifier.height(2.dp))
                         val sliderBackingModifier = if (sliderBackingColor.alpha > 0.005f) {
@@ -2297,70 +2438,119 @@ private fun WidgetCardSurface(
                                 .padding(horizontal = 4.dp)
                         ) {
                             Column(modifier = sliderBackingModifier) {
-                                if (model.days.size > 5) {
-                                    val toggleScrollAction = actionSendBroadcast(
-                                        createScrollForecastBroadcastIntent(
-                                            context,
-                                            if (canScrollRight) nextRightOffset else nextLeftOffset
-                                        )
+                                if (activeStripItems.isNotEmpty()) {
+                                    val isHourlySelected = effectiveForecastMode == WidgetForecastMode.HOURLY
+                                    val isTenDaySelected = effectiveForecastMode == WidgetForecastMode.TEN_DAY
+                                    val activeModePillBg = ColorProvider(
+                                        if (isLightOpaqueSlider) Color(0xFF0284C7) else Color(0xFF38BDF8)
                                     )
-                                    Box(
+                                    val activeModeTextColor = ColorProvider(
+                                        if (isLightOpaqueSlider) Color(0xFFF8FAFC) else Color(0xFF041326)
+                                    )
+                                    val inactiveModePillBg = ColorProvider(
+                                        if (isLightOpaqueSlider) Color(0x280F172A) else Color(0x780F172A)
+                                    )
+                                    val inactiveModeTextColor = ColorProvider(
+                                        if (isLightOpaqueSlider) Color(0xFF334155) else Color(0xFFDCE7F5)
+                                    )
+                                    val nextActionPillBg = ColorProvider(
+                                        if (isLightOpaqueSlider) Color(0x220F172A) else Color(0x680F172A)
+                                    )
+
+                                    Row(
                                         modifier = GlanceModifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 8.dp),
-                                        contentAlignment = Alignment.Center
+                                            .padding(horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         if (model.solarEventLine.isNotEmpty()) {
-                                            Box(
-                                                modifier = GlanceModifier.fillMaxWidth(),
-                                                contentAlignment = Alignment.CenterStart
-                                            ) {
-                                                Text(
-                                                    text = model.solarEventLine,
-                                                    maxLines = 1,
-                                                    style = TextStyle(
-                                                        color = sliderSecondaryColor,
-                                                        fontSize = tenDayHeaderSp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        textAlign = TextAlign.Start
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        Box(
-                                            modifier = GlanceModifier.fillMaxWidth(),
-                                            contentAlignment = Alignment.Center
-                                        ) {
                                             Text(
-                                                text = headerCenterTitle,
+                                                text = model.solarEventLine,
                                                 maxLines = 1,
                                                 style = TextStyle(
                                                     color = sliderSecondaryColor,
+                                                    fontSize = tenDayHeaderSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Start
+                                                )
+                                            )
+                                            Spacer(modifier = GlanceModifier.width(4.dp))
+                                        }
+
+                                        Spacer(modifier = GlanceModifier.defaultWeight())
+
+                                        if (model.hours.isNotEmpty()) {
+                                            Text(
+                                                text = WidgetForecastMode.HOURLY.label,
+                                                maxLines = 1,
+                                                modifier = GlanceModifier
+                                                    .cornerRadius(9.dp)
+                                                    .background(if (isHourlySelected) activeModePillBg else inactiveModePillBg)
+                                                    .clickable(
+                                                        actionSendBroadcast(
+                                                            createSetForecastModeBroadcastIntent(
+                                                                context,
+                                                                WidgetForecastMode.HOURLY
+                                                            )
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                style = TextStyle(
+                                                    color = if (isHourlySelected) activeModeTextColor else inactiveModeTextColor,
                                                     fontSize = tenDayHeaderSp,
                                                     fontWeight = FontWeight.Bold,
                                                     textAlign = TextAlign.Center
                                                 )
                                             )
                                         }
-                                        Box(
-                                            modifier = GlanceModifier.fillMaxWidth(),
-                                            contentAlignment = Alignment.CenterEnd
-                                        ) {
-                                            val rightPillModifier = if (sliderPillAlpha > 0.005f) {
-                                                GlanceModifier
-                                                    .cornerRadius(8.dp)
-                                                    .background(sliderPillBgColor)
-                                                    .clickable(toggleScrollAction)
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            } else {
-                                                GlanceModifier
-                                                    .clickable(toggleScrollAction)
-                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
-                                            }
+
+                                        if (model.hours.isNotEmpty() && model.days.isNotEmpty()) {
+                                            Spacer(modifier = GlanceModifier.width(8.dp))
+                                        }
+
+                                        if (model.days.isNotEmpty()) {
+                                            Text(
+                                                text = WidgetForecastMode.TEN_DAY.label,
+                                                maxLines = 1,
+                                                modifier = GlanceModifier
+                                                    .cornerRadius(9.dp)
+                                                    .background(if (isTenDaySelected) activeModePillBg else inactiveModePillBg)
+                                                    .clickable(
+                                                        actionSendBroadcast(
+                                                            createSetForecastModeBroadcastIntent(
+                                                                context,
+                                                                WidgetForecastMode.TEN_DAY
+                                                            )
+                                                        )
+                                                    )
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                style = TextStyle(
+                                                    color = if (isTenDaySelected) activeModeTextColor else inactiveModeTextColor,
+                                                    fontSize = tenDayHeaderSp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            )
+                                        }
+
+                                        Spacer(modifier = GlanceModifier.defaultWeight())
+
+                                        if (activeStripItems.size > visibleCount) {
+                                            Spacer(modifier = GlanceModifier.width(4.dp))
+                                            val toggleScrollAction = actionSendBroadcast(
+                                                createScrollForecastBroadcastIntent(
+                                                    context,
+                                                    if (canScrollRight) nextRightOffset else 0
+                                                )
+                                            )
                                             Text(
                                                 text = headerRightPillLabel,
                                                 maxLines = 1,
-                                                modifier = rightPillModifier,
+                                                modifier = GlanceModifier
+                                                    .cornerRadius(8.dp)
+                                                    .background(nextActionPillBg)
+                                                    .clickable(toggleScrollAction)
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
                                                 style = TextStyle(
                                                     color = sliderRainTint,
                                                     fontSize = tenDayHeaderSp,
@@ -2510,7 +2700,7 @@ private fun WidgetCardSurface(
                                     }
                                 }
 
-                                if (model.days.size > 5) {
+                                if (activeStripItems.size > visibleCount) {
                                     if (topArrowEqualizerSpacerDp > 0.25f) {
                                         Spacer(modifier = GlanceModifier.height(topArrowEqualizerSpacerDp.dp))
                                     }

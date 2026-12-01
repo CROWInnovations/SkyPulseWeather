@@ -48,7 +48,7 @@ object LunarBitmapRenderer {
     private val cachedWispVariants = arrayOfNulls<Buffer2D>(3)
 
     private val moonBitmapCache = object : LruCache<String, Bitmap>(18) {}
-    private val cloudSpriteCache = object : LruCache<String, Bitmap>(20) {}
+    private val cloudSpriteCache = object : LruCache<String, Bitmap>(36) {}
 
     private fun getAlbedo(context: Context): AlbedoData? {
         cachedAlbedo?.let { return it }
@@ -291,9 +291,10 @@ object LunarBitmapRenderer {
     fun renderCloudIconBitmap(
         context: Context,
         isMoonlit: Boolean,
-        isStorm: Boolean
+        isStorm: Boolean,
+        isOvercastDay: Boolean = false
     ): Bitmap {
-        val key = "icon:$isMoonlit:$isStorm"
+        val key = "icon:$isMoonlit:$isStorm:$isOvercastDay"
         synchronized(cloudSpriteCache) {
             cloudSpriteCache.get(key)?.let { if (!it.isRecycled) return it }
         }
@@ -305,7 +306,9 @@ object LunarBitmapRenderer {
             lightXFrac = if (isMoonlit) 0.76f else 0.72f,
             lightYFrac = if (isMoonlit) 0.14f else 0.10f,
             isMoonlit = isMoonlit,
-            isStorm = isStorm
+            isStorm = isStorm,
+            isOvercastDay = isOvercastDay,
+            opacityBoost = if (isOvercastDay) 1.35f else 1.0f
         )
         synchronized(cloudSpriteCache) {
             cloudSpriteCache.put(key, shaded)
@@ -317,10 +320,14 @@ object LunarBitmapRenderer {
         context: Context,
         isMoonlit: Boolean,
         isStorm: Boolean,
-        variant: Int = 0
+        variant: Int = 0,
+        opacityBoost: Float = 1.0f,
+        isOvercastDay: Boolean = false
     ): Bitmap {
         val safeVar = variant.safeClamp(0, 2)
-        val key = "wisp:$safeVar:$isMoonlit:$isStorm"
+        val safeBoost = opacityBoost.safeClamp(0.8f, 2.8f)
+        val boostBucket = (safeBoost * 20f).roundToInt()
+        val key = "wisp:$safeVar:$isMoonlit:$isStorm:$isOvercastDay:$boostBucket"
         synchronized(cloudSpriteCache) {
             cloudSpriteCache.get(key)?.let { if (!it.isRecycled) return it }
         }
@@ -332,7 +339,9 @@ object LunarBitmapRenderer {
             lightXFrac = if (isMoonlit) 0.74f else 0.68f,
             lightYFrac = 0.08f,
             isMoonlit = isMoonlit,
-            isStorm = isStorm
+            isStorm = isStorm,
+            isOvercastDay = isOvercastDay,
+            opacityBoost = safeBoost
         )
         synchronized(cloudSpriteCache) {
             cloudSpriteCache.put(key, shaded)
@@ -345,7 +354,9 @@ object LunarBitmapRenderer {
         lightXFrac: Float,
         lightYFrac: Float,
         isMoonlit: Boolean,
-        isStorm: Boolean
+        isStorm: Boolean,
+        isOvercastDay: Boolean = false,
+        opacityBoost: Float = 1.0f
     ): Bitmap {
         val w = raw.width
         val h = raw.height
@@ -355,9 +366,14 @@ object LunarBitmapRenderer {
         val lx = w * lightXFrac
         val ly = h * lightYFrac
         val invMaxDist = 1f / (sqrt((w * w + h * h).toFloat()) * 0.78f).coerceAtLeast(1f)
+        val invH = 1f / h.coerceAtLeast(1).toFloat()
+        val safeBoost = opacityBoost.safeClamp(0.8f, 2.8f)
 
         for (y in 0 until h) {
             val dy = y - ly
+            val yFrac = (y * invH).safeClamp(0f, 1f)
+            // Vertical self-shadowing gives cloudy-day cumulus banks realistic silver-slate undersides & bright crowns
+            val baseShadow = (1f - yFrac * 0.34f).safeClamp(0.62f, 1f)
             val row = y * w
             for (x in 0 until w) {
                 val c = src[row + x]
@@ -366,6 +382,13 @@ object LunarBitmapRenderer {
                     out[row + x] = 0
                     continue
                 }
+                val outA = if (abs(safeBoost - 1.0f) < 0.03f) {
+                    a
+                } else {
+                    val normA = (a / 255f).safeClamp(0f, 1f)
+                    (255f * (1f - (1f - normA).pow(safeBoost))).roundToInt().safeClamp(1, 255)
+                }
+
                 val r = (c ushr 16) and 0xFF
                 val g = (c ushr 8) and 0xFF
                 val b = c and 0xFF
@@ -395,6 +418,17 @@ object LunarBitmapRenderer {
                         gMul = 0.38f + 0.55f * prox
                         bMul = 0.46f + 0.50f * prox
                     }
+                    isOvercastDay -> {
+                        rMul = (0.56f + 0.40f * prox) * baseShadow
+                        gMul = (0.61f + 0.38f * prox) * baseShadow
+                        bMul = (0.69f + 0.32f * prox) * (0.72f + 0.28f * baseShadow)
+                    }
+                    safeBoost >= 1.35f -> {
+                        // Cloudy-yet-sunny 3D cumulus: bright warm sunlit crown + crisp sculpted cloud base
+                        rMul = (0.76f + 0.30f * prox) * (0.76f + 0.24f * baseShadow)
+                        gMul = (0.79f + 0.26f * prox) * (0.78f + 0.22f * baseShadow)
+                        bMul = (0.86f + 0.18f * prox) * (0.84f + 0.16f * baseShadow)
+                    }
                     else -> {
                         rMul = 0.72f + 0.32f * prox
                         gMul = 0.76f + 0.27f * prox
@@ -405,7 +439,7 @@ object LunarBitmapRenderer {
                 val nr = (r * rMul).roundToInt().safeClamp(0, 255)
                 val ng = (g * gMul).roundToInt().safeClamp(0, 255)
                 val nb = (b * bMul).roundToInt().safeClamp(0, 255)
-                out[row + x] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+                out[row + x] = (outA shl 24) or (nr shl 16) or (ng shl 8) or nb
             }
         }
 

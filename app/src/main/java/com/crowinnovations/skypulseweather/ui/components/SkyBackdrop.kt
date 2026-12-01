@@ -21,6 +21,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -35,6 +37,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.crowinnovations.skypulseweather.R
+import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.LunarPhaseCalculator
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.SolarPhase
@@ -44,6 +48,7 @@ import com.crowinnovations.skypulseweather.ui.theme.SkyPalette
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -87,6 +92,8 @@ fun SkyBackdrop(
     solarElevation: Float = 1.0f,
     solarPhase: SolarPhase = if (isDay) SolarPhase.DAY else SolarPhase.NIGHT,
     twilightIntensity: Float = 0f,
+    horizonVisibility: Float = 0f,
+    horizonScene: HorizonScene = UserPreferencesRepository.DEFAULT_HORIZON_SCENE,
     moonPhaseOverride: MoonPhaseInfo? = null,
     hasTornadoWarning: Boolean = false,
     topClockReserveDp: Float = 0f,
@@ -119,29 +126,67 @@ fun SkyBackdrop(
         condition == WeatherCondition.DRIZZLE ||
         condition == WeatherCondition.THUNDERSTORM
 
-    val volumetricCloudWisp0: ImageBitmap = remember(isDay, isStormCondition) {
+    val cloudOpacityBoost = when {
+        !isDay || isStormCondition -> 1.0f
+        condition == WeatherCondition.OVERCAST || condition == WeatherCondition.FOG -> 2.15f
+        condition == WeatherCondition.PARTLY_CLOUDY_DAY && safeCloudCover >= 68 -> 2.25f
+        condition == WeatherCondition.PARTLY_CLOUDY_DAY && safeCloudCover >= 40 -> 2.10f
+        condition == WeatherCondition.PARTLY_CLOUDY_DAY -> 1.60f
+        else -> 1.0f
+    }
+    val isOvercastDayCloud = isDay && (
+        condition == WeatherCondition.OVERCAST ||
+            condition == WeatherCondition.FOG ||
+            (condition == WeatherCondition.PARTLY_CLOUDY_DAY && safeCloudCover >= 68)
+        )
+    val cloudBoostBucket = (cloudOpacityBoost * 10f).roundToInt()
+
+    val volumetricCloudWisp0: ImageBitmap = remember(isDay, isStormCondition, isOvercastDayCloud, cloudBoostBucket) {
         LunarBitmapRenderer.renderVolumetricWispBitmap(
             context = context,
             isMoonlit = !isDay,
             isStorm = isStormCondition,
-            variant = 0
+            variant = 0,
+            opacityBoost = cloudOpacityBoost,
+            isOvercastDay = isOvercastDayCloud
         ).asImageBitmap()
     }
-    val volumetricCloudWisp1: ImageBitmap = remember(isDay, isStormCondition) {
+    val volumetricCloudWisp1: ImageBitmap = remember(isDay, isStormCondition, isOvercastDayCloud, cloudBoostBucket) {
         LunarBitmapRenderer.renderVolumetricWispBitmap(
             context = context,
             isMoonlit = !isDay,
             isStorm = isStormCondition,
-            variant = 1
+            variant = 1,
+            opacityBoost = cloudOpacityBoost,
+            isOvercastDay = isOvercastDayCloud
         ).asImageBitmap()
     }
-    val volumetricCloudWisp2: ImageBitmap = remember(isDay, isStormCondition) {
+    val volumetricCloudWisp2: ImageBitmap = remember(isDay, isStormCondition, isOvercastDayCloud, cloudBoostBucket) {
         LunarBitmapRenderer.renderVolumetricWispBitmap(
             context = context,
             isMoonlit = !isDay,
             isStorm = isStormCondition,
-            variant = 2
+            variant = 2,
+            opacityBoost = cloudOpacityBoost,
+            isOvercastDay = isOvercastDayCloud
         ).asImageBitmap()
+    }
+    val sculptedDayCloud: ImageBitmap? = remember(isDay, condition, isOvercastDayCloud) {
+        if (isDay && (
+                condition == WeatherCondition.PARTLY_CLOUDY_DAY ||
+                    condition == WeatherCondition.OVERCAST ||
+                    condition == WeatherCondition.FOG
+                )
+        ) {
+            LunarBitmapRenderer.renderCloudIconBitmap(
+                context = context,
+                isMoonlit = false,
+                isStorm = false,
+                isOvercastDay = isOvercastDayCloud
+            ).asImageBitmap()
+        } else {
+            null
+        }
     }
 
     val infinite = rememberInfiniteTransition(label = "sky3dMotion")
@@ -186,6 +231,35 @@ fun SkyBackdrop(
         label = "lightCycle"
     )
 
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 9_600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wavePhase"
+    )
+
+    val daylightOvercastColorFilter = remember(isDay, condition, hasTornadoWarning) {
+        if (isDay && !hasTornadoWarning &&
+            (condition == WeatherCondition.OVERCAST || condition == WeatherCondition.FOG)
+        ) {
+            ColorFilter.colorMatrix(
+                ColorMatrix(
+                    floatArrayOf(
+                        1.26f, 0f, 0f, 0f, 18f,
+                        0f, 1.31f, 0f, 0f, 20f,
+                        0f, 0f, 1.38f, 0f, 24f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                )
+            )
+        } else {
+            null
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -203,10 +277,12 @@ fun SkyBackdrop(
             animationSpec = tween(durationMillis = 750),
             label = "sceneCrossfade"
         ) { resId ->
+            val photoFilter = if (resId == R.drawable.sky_cloudy_3d) daylightOvercastColorFilter else null
             Image(
                 painter = painterResource(id = resId),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                colorFilter = photoFilter,
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
@@ -252,8 +328,32 @@ fun SkyBackdrop(
                 (condition == WeatherCondition.CLEAR_DAY || condition == WeatherCondition.PARTLY_CLOUDY_DAY)
             val isDaytimeOvercast = isDay && !hasTornadoWarning &&
                 (condition == WeatherCondition.OVERCAST || condition == WeatherCondition.FOG)
+            val safeHorizVis = horizonVisibility.safeClamp(0f, 1f)
+            val is3dHorizonActive = isDay && !hasTornadoWarning && !isStormCondition &&
+                condition != WeatherCondition.SNOW &&
+                horizonScene != HorizonScene.OFF && safeHorizVis > 0.01f
             val topReservedFrac = (minTopClearancePx / h.coerceAtLeast(1f)).safeClamp(0f, 0.32f)
-            val fullScreenHorizonFrac = if (isLandscape) 0.62f else 0.402f
+            val baseFullScreenHorizonFrac = if (isLandscape) 0.62f else 0.402f
+            val effectiveHorizonFrac = HorizonSceneRenderer.resolveEffectiveSolarHorizonFraction(
+                scene = horizonScene,
+                horizonVisibility = safeHorizVis,
+                w = w,
+                h = h,
+                topReservedFraction = topReservedFrac,
+                baseHorizonFraction = baseFullScreenHorizonFrac
+            )
+            val solarIntensityScale = when {
+                condition == WeatherCondition.CLEAR_DAY -> 1.0f
+                safeCloudCover >= 68 -> 0.72f
+                safeCloudCover >= 40 -> 0.88f
+                else -> 0.96f
+            }
+            val daylightBackdropOpacity = when {
+                condition == WeatherCondition.CLEAR_DAY -> 1.0f
+                safeCloudCover < 40 -> max(0.68f, safeHorizVis * 0.86f)
+                safeCloudCover < 68 -> if (is3dHorizonActive) (0.30f + 0.48f * safeHorizVis) else 0.28f
+                else -> if (is3dHorizonActive) (0.34f + 0.44f * safeHorizVis) else 0.32f
+            }
             val dynamicSunPos = if (isDynamicSolarDay || isDaytimeOvercast) {
                 val pos = SolarSkyRenderer.computeSolarArcPosition(
                     w = w,
@@ -261,7 +361,7 @@ fun SkyBackdrop(
                     dayProgress = dayProgress,
                     solarElevation = solarElevation,
                     topReservedFraction = topReservedFrac,
-                    horizonFraction = fullScreenHorizonFrac
+                    horizonFraction = effectiveHorizonFrac
                 )
                 drawIntoCanvas { c ->
                     if (isDaytimeOvercast) {
@@ -272,7 +372,8 @@ fun SkyBackdrop(
                             dayProgress = dayProgress,
                             solarElevation = solarElevation,
                             pos = pos,
-                            isFog = condition == WeatherCondition.FOG
+                            isFog = condition == WeatherCondition.FOG,
+                            backdropOpacity = if (condition == WeatherCondition.FOG) 0.46f else 0.28f
                         )
                     } else {
                         SolarSkyRenderer.drawDaylightSkyBackdrop(
@@ -282,7 +383,9 @@ fun SkyBackdrop(
                             dayProgress = dayProgress,
                             solarElevation = solarElevation,
                             pos = pos,
-                            sunIntensityScale = if (condition == WeatherCondition.CLEAR_DAY) 1.0f else 0.90f
+                            sunIntensityScale = solarIntensityScale,
+                            backdropOpacity = daylightBackdropOpacity,
+                            suppressLeftPhotoSunFlare = condition == WeatherCondition.PARTLY_CLOUDY_DAY
                         )
                     }
                 }
@@ -294,7 +397,7 @@ fun SkyBackdrop(
             // Readability scrim behind foreground celestial & cloud layers
             drawRect(
                 color = if (isDynamicSolarDay || isDaytimeOvercast) {
-                    palette.scrimOverlay.copy(alpha = (palette.scrimOverlay.alpha * 0.50f).safeClamp(0.06f, 0.20f))
+                    palette.scrimOverlay.copy(alpha = (palette.scrimOverlay.alpha * 0.48f).safeClamp(0.05f, 0.18f))
                 } else {
                     palette.scrimOverlay
                 }
@@ -424,12 +527,12 @@ fun SkyBackdrop(
                 }
             } else {
                 // =========================================================================
-                // DAYTIME PHOTOREALISTIC 3D SUNSHIMMER & VOLUMETRIC MOTION CLOUDS
-                // (Preserves the original photorealistic 3D Sun in sky_sunny_clear_3d / sky_partly_sunny_3d!)
+                // DAYTIME PHOTOREALISTIC 3D SUN, MULTI-TIER CLOUDS & SUNRISE/SUNSET HORIZON
                 // =========================================================================
                 val safeTwilight = twilightIntensity.safeClamp(0f, 1f)
                 val isGoldenHour = (solarPhase == SolarPhase.SUNRISE || solarPhase == SolarPhase.SUNSET) &&
                     safeTwilight > 0.02f && !isStormCondition
+                val occludedByHorizon = is3dHorizonActive && safeHorizVis > 0.15f
 
                 when (condition) {
                     WeatherCondition.CLEAR_DAY -> {
@@ -439,8 +542,44 @@ fun SkyBackdrop(
                             dayProgress = dayProgress,
                             solarElevation = solarElevation,
                             topReservedFraction = topReservedFrac,
-                            horizonFraction = fullScreenHorizonFrac
+                            horizonFraction = effectiveHorizonFrac
                         )
+                        val sunAnchor = Offset(sunPos.sunX, sunPos.sunY)
+                        drawDriftingVolumetricCloud(
+                            wisp = volumetricCloudWisp1,
+                            w = w,
+                            h = h,
+                            progress = cloudPhase,
+                            yCenterFrac = if (is3dHorizonActive) 0.22f else 0.50f,
+                            widthFrac = 0.50f,
+                            baseAlpha = 0.15f,
+                            lightSource = sunAnchor,
+                            isMoonlight = false
+                        )
+                        drawDriftingVolumetricCloud(
+                            wisp = volumetricCloudWisp0,
+                            w = w,
+                            h = h,
+                            progress = (cloudPhase * 0.68f + 0.37f) % 1f,
+                            yCenterFrac = if (is3dHorizonActive) 0.28f else 0.62f,
+                            widthFrac = 0.44f,
+                            baseAlpha = 0.13f,
+                            lightSource = sunAnchor,
+                            isMoonlight = false
+                        )
+                        if (!is3dHorizonActive) {
+                            drawDriftingVolumetricCloud(
+                                wisp = volumetricCloudWisp2,
+                                w = w,
+                                h = h,
+                                progress = (cloudPhase * 0.52f + 0.74f) % 1f,
+                                yCenterFrac = 0.72f,
+                                widthFrac = 0.42f,
+                                baseAlpha = 0.12f,
+                                lightSource = sunAnchor,
+                                isMoonlight = false
+                            )
+                        }
                         drawIntoCanvas { c ->
                             SolarSkyRenderer.drawMovingFullScreenSun(
                                 context = context,
@@ -452,43 +591,24 @@ fun SkyBackdrop(
                                 pos = sunPos,
                                 topReservedFraction = topReservedFrac,
                                 sunIntensityScale = 1.0f,
-                                shimmerPhase = lightCycle
+                                shimmerPhase = lightCycle,
+                                occludedBy3dHorizon = occludedByHorizon
                             )
+                            if (is3dHorizonActive) {
+                                HorizonSceneRenderer.drawHorizonScene(
+                                    context = context,
+                                    canvas = c.nativeCanvas,
+                                    scene = horizonScene,
+                                    horizonVisibility = safeHorizVis,
+                                    w = w,
+                                    h = h,
+                                    sunPos = sunPos,
+                                    topReservedFraction = topReservedFrac,
+                                    baseHorizonFraction = baseFullScreenHorizonFrac,
+                                    wavePhase = wavePhase
+                                )
+                            }
                         }
-                        val sunAnchor = Offset(sunPos.sunX, sunPos.sunY)
-                        drawDriftingVolumetricCloud(
-                            wisp = volumetricCloudWisp1,
-                            w = w,
-                            h = h,
-                            progress = cloudPhase,
-                            yCenterFrac = 0.50f,
-                            widthFrac = 0.54f,
-                            baseAlpha = 0.16f,
-                            lightSource = sunAnchor,
-                            isMoonlight = false
-                        )
-                        drawDriftingVolumetricCloud(
-                            wisp = volumetricCloudWisp0,
-                            w = w,
-                            h = h,
-                            progress = (cloudPhase * 0.68f + 0.37f) % 1f,
-                            yCenterFrac = 0.62f,
-                            widthFrac = 0.46f,
-                            baseAlpha = 0.14f,
-                            lightSource = sunAnchor,
-                            isMoonlight = false
-                        )
-                        drawDriftingVolumetricCloud(
-                            wisp = volumetricCloudWisp2,
-                            w = w,
-                            h = h,
-                            progress = (cloudPhase * 0.52f + 0.74f) % 1f,
-                            yCenterFrac = 0.72f,
-                            widthFrac = 0.42f,
-                            baseAlpha = 0.12f,
-                            lightSource = sunAnchor,
-                            isMoonlight = false
-                        )
                     }
 
                     WeatherCondition.PARTLY_CLOUDY_DAY -> {
@@ -498,8 +618,30 @@ fun SkyBackdrop(
                             dayProgress = dayProgress,
                             solarElevation = solarElevation,
                             topReservedFraction = topReservedFrac,
-                            horizonFraction = fullScreenHorizonFrac
+                            horizonFraction = effectiveHorizonFrac
                         )
+                        val sunAnchor = Offset(sunPos.sunX, sunPos.sunY)
+                        val isCloudyYetSunny = safeCloudCover >= 40
+                        val isMostlyCloudyDay = safeCloudCover >= 68
+
+                        // 1. Background high stratocumulus / cumulus bank behind the Sun
+                        drawDriftingVolumetricCloud(
+                            wisp = volumetricCloudWisp1,
+                            w = w,
+                            h = h,
+                            progress = (cloudPhase * 0.78f + 0.34f) % 1f,
+                            yCenterFrac = if (isLandscape) 0.24f else 0.18f,
+                            widthFrac = if (isCloudyYetSunny) 0.88f else 0.74f,
+                            baseAlpha = when {
+                                isMostlyCloudyDay -> 0.86f
+                                isCloudyYetSunny -> 0.76f
+                                else -> 0.52f
+                            },
+                            lightSource = sunAnchor,
+                            isMoonlight = false
+                        )
+
+                        // 2. Radiant 3D Sun + sunbeams peeking behind/through the clouds
                         drawIntoCanvas { c ->
                             SolarSkyRenderer.drawMovingFullScreenSun(
                                 context = context,
@@ -510,31 +652,54 @@ fun SkyBackdrop(
                                 solarElevation = solarElevation,
                                 pos = sunPos,
                                 topReservedFraction = topReservedFrac,
-                                sunIntensityScale = 0.94f,
-                                shimmerPhase = lightCycle
+                                sunIntensityScale = solarIntensityScale,
+                                shimmerPhase = lightCycle,
+                                occludedBy3dHorizon = occludedByHorizon
                             )
                         }
-                        val sunAnchor = Offset(sunPos.sunX, sunPos.sunY)
-                        val cloudDensityScale = (0.52f + 0.48f * (safeCloudCover / 100f)).safeClamp(0.52f, 1.0f)
+
+                        // 3. Solid-bodied sunlit 3D cumulus cloud bank framing the lower rim of the Sun
+                        //    on Cloudy-Yet-Sunny (40-67%) and Mostly Cloudy (68%+) days
+                        if (isCloudyYetSunny && sculptedDayCloud != null) {
+                            val sway = sin(cloudPhase * 2f * PI.toFloat()) * (w * 0.045f)
+                            val bankW = (sunPos.coreRadius * (if (isMostlyCloudyDay) 4.10f else 3.45f))
+                                .roundToInt().coerceAtLeast(96)
+                            val bankAspect = sculptedDayCloud.height.toFloat() /
+                                sculptedDayCloud.width.coerceAtLeast(1).toFloat()
+                            val bankH = (bankW * bankAspect).roundToInt().coerceAtLeast(64)
+                            val rawBankTop = sunPos.sunY + sunPos.coreRadius *
+                                (if (isMostlyCloudyDay) 0.10f else 0.32f) - bankH * 0.36f
+                            val maxBankTop = if (is3dHorizonActive) {
+                                (sunPos.horizonY - bankH * 0.58f).coerceAtLeast(h * topReservedFrac + 8f)
+                            } else {
+                                h * 0.52f
+                            }
+                            val bankTop = rawBankTop.coerceAtMost(maxBankTop)
+                                .coerceAtLeast(h * topReservedFrac + 6f)
+                            val bankLeft = (sunPos.sunX - bankW * 0.62f + sway)
+                                .safeClamp(w * 0.24f, (w - bankW * 0.78f).coerceAtLeast(w * 0.24f))
+                            drawImage(
+                                image = sculptedDayCloud,
+                                dstOffset = IntOffset(bankLeft.roundToInt(), bankTop.roundToInt()),
+                                dstSize = IntSize(bankW, bankH),
+                                alpha = if (isMostlyCloudyDay) 0.94f else 0.88f,
+                                filterQuality = FilterQuality.High
+                            )
+                        }
+
+                        // 4. Multi-tier sunlit foreground cumulus decks drifting across the sky
                         drawDriftingVolumetricCloud(
                             wisp = volumetricCloudWisp0,
                             w = w,
                             h = h,
                             progress = cloudPhase,
-                            yCenterFrac = 0.30f,
-                            widthFrac = 0.80f,
-                            baseAlpha = 0.56f * cloudDensityScale,
-                            lightSource = sunAnchor,
-                            isMoonlight = false
-                        )
-                        drawDriftingVolumetricCloud(
-                            wisp = volumetricCloudWisp1,
-                            w = w,
-                            h = h,
-                            progress = (cloudPhase * 0.76f + 0.34f) % 1f,
-                            yCenterFrac = 0.44f,
-                            widthFrac = 0.76f,
-                            baseAlpha = 0.44f * cloudDensityScale,
+                            yCenterFrac = if (is3dHorizonActive) 0.26f else 0.30f,
+                            widthFrac = if (isCloudyYetSunny) 0.90f else 0.78f,
+                            baseAlpha = when {
+                                isMostlyCloudyDay -> 0.90f
+                                isCloudyYetSunny -> 0.82f
+                                else -> 0.56f
+                            },
                             lightSource = sunAnchor,
                             isMoonlight = false
                         )
@@ -542,17 +707,52 @@ fun SkyBackdrop(
                             wisp = volumetricCloudWisp2,
                             w = w,
                             h = h,
-                            progress = (cloudPhase * 0.58f + 0.71f) % 1f,
-                            yCenterFrac = 0.58f,
-                            widthFrac = 0.86f,
-                            baseAlpha = 0.40f * cloudDensityScale,
+                            progress = (cloudPhase * 0.60f + 0.71f) % 1f,
+                            yCenterFrac = if (is3dHorizonActive) 0.34f else 0.46f,
+                            widthFrac = if (isCloudyYetSunny) 0.94f else 0.82f,
+                            baseAlpha = when {
+                                isMostlyCloudyDay -> 0.88f
+                                isCloudyYetSunny -> 0.78f
+                                else -> 0.46f
+                            },
                             lightSource = sunAnchor,
                             isMoonlight = false
                         )
+                        if (!is3dHorizonActive && isCloudyYetSunny) {
+                            drawDriftingVolumetricCloud(
+                                wisp = volumetricCloudWisp1,
+                                w = w,
+                                h = h,
+                                progress = (cloudPhase * 0.48f + 0.16f) % 1f,
+                                yCenterFrac = 0.60f,
+                                widthFrac = 0.92f,
+                                baseAlpha = if (isMostlyCloudyDay) 0.84f else 0.72f,
+                                lightSource = sunAnchor,
+                                isMoonlight = false
+                            )
+                        }
+
+                        // 5. Sunrise / Sunset 3D Horizon Scene occluding lower Sun & sky clouds
+                        if (is3dHorizonActive) {
+                            drawIntoCanvas { c ->
+                                HorizonSceneRenderer.drawHorizonScene(
+                                    context = context,
+                                    canvas = c.nativeCanvas,
+                                    scene = horizonScene,
+                                    horizonVisibility = safeHorizVis,
+                                    w = w,
+                                    h = h,
+                                    sunPos = sunPos,
+                                    topReservedFraction = topReservedFrac,
+                                    baseHorizonFraction = baseFullScreenHorizonFrac,
+                                    wavePhase = wavePhase
+                                )
+                            }
+                        }
                     }
 
                     WeatherCondition.OVERCAST, WeatherCondition.FOG -> {
-                        if (isGoldenHour) {
+                        if (isGoldenHour && !is3dHorizonActive) {
                             drawSunriseSunsetHorizonGlow(
                                 w = w,
                                 h = h,
@@ -562,18 +762,26 @@ fun SkyBackdrop(
                                 sunRadius = 0f
                             )
                         }
+                        val overcastPos = dynamicSunPos ?: SolarSkyRenderer.computeSolarArcPosition(
+                            w = w,
+                            h = h,
+                            dayProgress = dayProgress,
+                            solarElevation = solarElevation,
+                            topReservedFraction = topReservedFrac,
+                            horizonFraction = effectiveHorizonFrac
+                        )
                         val overcastLight = Offset(
-                            dynamicSunPos?.sunX ?: (w * 0.65f),
-                            (dynamicSunPos?.sunY ?: (h * 0.14f)).coerceAtMost(h * 0.36f)
+                            overcastPos.sunX,
+                            overcastPos.sunY.coerceAtMost(h * 0.36f)
                         )
                         drawDriftingVolumetricCloud(
                             wisp = volumetricCloudWisp0,
                             w = w,
                             h = h,
                             progress = cloudPhase,
-                            yCenterFrac = 0.24f,
-                            widthFrac = 0.88f,
-                            baseAlpha = 0.62f,
+                            yCenterFrac = 0.20f,
+                            widthFrac = 0.94f,
+                            baseAlpha = 0.88f,
                             lightSource = overcastLight,
                             isMoonlight = false
                         )
@@ -582,23 +790,40 @@ fun SkyBackdrop(
                             w = w,
                             h = h,
                             progress = (cloudPhase * 0.72f + 0.42f) % 1f,
-                            yCenterFrac = 0.38f,
-                            widthFrac = 0.82f,
-                            baseAlpha = 0.54f,
-                            lightSource = overcastLight,
-                            isMoonlight = false
-                        )
-                        drawDriftingVolumetricCloud(
-                            wisp = volumetricCloudWisp2,
-                            w = w,
-                            h = h,
-                            progress = (cloudPhase * 0.55f + 0.78f) % 1f,
-                            yCenterFrac = 0.54f,
+                            yCenterFrac = 0.34f,
                             widthFrac = 0.90f,
-                            baseAlpha = 0.48f,
+                            baseAlpha = 0.84f,
                             lightSource = overcastLight,
                             isMoonlight = false
                         )
+                        if (!is3dHorizonActive) {
+                            drawDriftingVolumetricCloud(
+                                wisp = volumetricCloudWisp2,
+                                w = w,
+                                h = h,
+                                progress = (cloudPhase * 0.55f + 0.78f) % 1f,
+                                yCenterFrac = 0.50f,
+                                widthFrac = 0.94f,
+                                baseAlpha = 0.78f,
+                                lightSource = overcastLight,
+                                isMoonlight = false
+                            )
+                        } else {
+                            drawIntoCanvas { c ->
+                                HorizonSceneRenderer.drawHorizonScene(
+                                    context = context,
+                                    canvas = c.nativeCanvas,
+                                    scene = horizonScene,
+                                    horizonVisibility = (safeHorizVis * 0.90f).safeClamp(0f, 1f),
+                                    w = w,
+                                    h = h,
+                                    sunPos = overcastPos,
+                                    topReservedFraction = topReservedFrac,
+                                    baseHorizonFraction = baseFullScreenHorizonFrac,
+                                    wavePhase = wavePhase
+                                )
+                            }
+                        }
                     }
 
                     WeatherCondition.DRIZZLE, WeatherCondition.RAIN -> {
@@ -691,7 +916,7 @@ fun SkyBackdrop(
 
 /**
  * Drifts a photorealistic 3D volumetric cloud bitmap smoothly across the viewport, dynamically
- * boosting silver-cyan moonlight glow (or golden sunlight) when passing near `lightSource`.
+ * boosting silver-cyan moonlight glow (or warm sunlit crown scatter) when passing near `lightSource`.
  */
 private fun DrawScope.drawDriftingVolumetricCloud(
     wisp: ImageBitmap,
@@ -717,7 +942,7 @@ private fun DrawScope.drawDriftingVolumetricCloud(
     val dist = hypot(lightSource.x - cx, lightSource.y - cy)
     val proximity = (1f - dist / (w * 0.85f)).safeClamp(0f, 1f)
 
-    // Subtle atmospheric moonlight scatter halo on cloud crown when drifting close to the Moon
+    // Subtle atmospheric moonlight or warm golden-ivory sunlight scatter on cloud crown near light source
     if (isMoonlight && proximity > 0.15f) {
         val glowR = dstW * 0.42f
         drawCircle(
@@ -733,9 +958,25 @@ private fun DrawScope.drawDriftingVolumetricCloud(
             radius = glowR,
             center = Offset(cx + (lightSource.x - cx) * 0.25f, cy - dstH * 0.12f)
         )
+    } else if (!isMoonlight && proximity > 0.22f && baseAlpha >= 0.45f) {
+        val glowR = dstW * 0.38f
+        val crownCenter = Offset(cx + (lightSource.x - cx) * 0.28f, cy - dstH * 0.14f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFBEB).copy(alpha = 0.18f * proximity * baseAlpha),
+                    Color(0xFFFDE68A).copy(alpha = 0.07f * proximity * baseAlpha),
+                    Color.Transparent
+                ),
+                center = crownCenter,
+                radius = glowR
+            ),
+            radius = glowR,
+            center = crownCenter
+        )
     }
 
-    val effectiveAlpha = (baseAlpha * (0.85f + 0.22f * proximity)).safeClamp(0.05f, 0.88f)
+    val effectiveAlpha = (baseAlpha * (0.88f + 0.18f * proximity)).safeClamp(0.05f, 0.96f)
     drawImage(
         image = wisp,
         dstOffset = IntOffset(leftF.roundToInt(), topF.roundToInt()),

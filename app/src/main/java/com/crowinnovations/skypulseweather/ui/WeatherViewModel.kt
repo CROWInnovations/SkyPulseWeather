@@ -10,6 +10,7 @@ import com.crowinnovations.skypulseweather.data.repository.WeatherRepository
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.InputSecurityValidator
 import com.crowinnovations.skypulseweather.domain.LocationSearchCandidate
 import com.crowinnovations.skypulseweather.domain.SavedLocation
@@ -315,6 +316,20 @@ class WeatherViewModel @Inject constructor(
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             prefsRepository.setThemeMode(mode)
+        }
+    }
+
+    fun setHorizonScene(scene: HorizonScene) {
+        viewModelScope.launch {
+            prefsRepository.setHorizonScene(scene)
+            repository.notifyWidgetsChanged()
+        }
+    }
+
+    fun resetHorizonSceneSection() {
+        viewModelScope.launch {
+            prefsRepository.resetHorizonSceneSection()
+            repository.notifyWidgetsChanged()
         }
     }
 

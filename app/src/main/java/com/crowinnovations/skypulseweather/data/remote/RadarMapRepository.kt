@@ -18,6 +18,7 @@ import com.crowinnovations.skypulseweather.domain.TropicalCycloneFeature
 import com.crowinnovations.skypulseweather.domain.safeClamp
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -155,28 +156,26 @@ class RadarMapRepository @Inject constructor(
         if (tileCache.get(cacheKey) != null) return
 
         completionCallbacks.computeIfAbsent(cacheKey) { CopyOnWriteArrayList() }.add(onTileReady)
-        if (inFlightTiles.containsKey(cacheKey)) return
-
-        val job = tileFetchScope.async {
-            try {
-                val decoded = downloadAndProcessTile(url, kind)
-                if (decoded != null) {
-                    tileCache.put(cacheKey, decoded)
-                }
-                decoded
-            } catch (_: Throwable) {
-                null
-            } finally {
-                inFlightTiles.remove(cacheKey)
-                val listeners = completionCallbacks.remove(cacheKey)
-                if (tileCache.get(cacheKey) != null && listeners != null) {
-                    listeners.forEach { cb -> runCatching { cb() } }
+        val job = inFlightTiles.computeIfAbsent(cacheKey) {
+            tileFetchScope.async(start = CoroutineStart.LAZY) {
+                try {
+                    val decoded = downloadAndProcessTile(url, kind)
+                    if (decoded != null) {
+                        tileCache.put(cacheKey, decoded)
+                    }
+                    decoded
+                } catch (_: Throwable) {
+                    null
+                } finally {
+                    inFlightTiles.remove(cacheKey)
+                    val listeners = completionCallbacks.remove(cacheKey)
+                    if (tileCache.get(cacheKey) != null && listeners != null) {
+                        listeners.forEach { cb -> runCatching { cb() } }
+                    }
                 }
             }
         }
-        if (inFlightTiles.putIfAbsent(cacheKey, job) != null) {
-            job.cancel()
-        }
+        job.start()
     }
 
     suspend fun fetchTileBitmap(url: String, kind: TileKind): Bitmap? {

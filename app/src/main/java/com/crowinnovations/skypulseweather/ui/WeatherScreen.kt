@@ -78,6 +78,7 @@ import com.crowinnovations.skypulseweather.domain.CelestialTimeResolver
 import com.crowinnovations.skypulseweather.domain.DateDisplayPosition
 import com.crowinnovations.skypulseweather.domain.DisplayFontStyle
 import com.crowinnovations.skypulseweather.domain.DisplayTextColor
+import com.crowinnovations.skypulseweather.domain.HorizonScene
 import com.crowinnovations.skypulseweather.domain.LiveCelestialState
 import com.crowinnovations.skypulseweather.domain.MoonPhaseInfo
 import com.crowinnovations.skypulseweather.domain.SavedLocation
@@ -129,6 +130,7 @@ fun WeatherScreen(
     onTempUnitSelect: (TempUnit) -> Unit,
     onWindUnitSelect: (WindUnit) -> Unit,
     onThemeModeSelect: (com.crowinnovations.skypulseweather.domain.ThemeMode) -> Unit,
+    onHorizonSceneSelect: (HorizonScene) -> Unit = {},
     onFullScreenShowTimeSelect: (Boolean) -> Unit,
     onFullScreenDatePositionSelect: (DateDisplayPosition) -> Unit,
     onAdjustFullScreenTimeFontSize: (Float) -> Unit,
@@ -156,6 +158,7 @@ fun WeatherScreen(
     onSetWidgetSliderTransparencyPct: (Int) -> Unit = {},
     onWidgetSliderBackingToneSelect: (BackingTone) -> Unit = {},
     onResetGeneralUnitsSection: () -> Unit = {},
+    onResetHorizonSceneSection: () -> Unit = {},
     onResetFullScreenForecastThemeSection: () -> Unit = {},
     onResetFullScreenTempSection: () -> Unit = {},
     onResetFullScreenTimeSection: () -> Unit = {},
@@ -208,6 +211,7 @@ fun WeatherScreen(
     val currentCloudCover = activeSnap?.effectiveCloudCover ?: 35
     val currentSolarPhase = activeCelestial?.solarPhase ?: if (currentIsDay) SolarPhase.DAY else SolarPhase.NIGHT
     val currentTwilightIntensity = activeCelestial?.twilightIntensity ?: 0f
+    val currentHorizonVisibility = activeCelestial?.horizonVisibility ?: 0f
     val currentDayProgress = activeCelestial?.dayProgress ?: 0.5f
     val currentSolarElevation = activeCelestial?.solarElevation ?: if (currentIsDay) 1.0f else 0f
     val hasTornadoWarning = activeSnap?.hasTornadoWarning == true
@@ -251,6 +255,8 @@ fun WeatherScreen(
         solarElevation = currentSolarElevation,
         solarPhase = currentSolarPhase,
         twilightIntensity = currentTwilightIntensity,
+        horizonVisibility = currentHorizonVisibility,
+        horizonScene = uiState.preferences.horizonScene,
         moonPhaseOverride = activeCelestial?.moonPhase,
         hasTornadoWarning = hasTornadoWarning,
         topClockReserveDp = topClockReserveDp,
@@ -408,6 +414,7 @@ fun WeatherScreen(
                 onTempUnitSelect = onTempUnitSelect,
                 onWindUnitSelect = onWindUnitSelect,
                 onThemeModeSelect = onThemeModeSelect,
+                onHorizonSceneSelect = onHorizonSceneSelect,
                 onFullScreenShowTimeSelect = onFullScreenShowTimeSelect,
                 onFullScreenDatePositionSelect = onFullScreenDatePositionSelect,
                 onAdjustFullScreenTimeFontSize = onAdjustFullScreenTimeFontSize,
@@ -435,6 +442,7 @@ fun WeatherScreen(
                 onSetWidgetSliderTransparencyPct = onSetWidgetSliderTransparencyPct,
                 onWidgetSliderBackingToneSelect = onWidgetSliderBackingToneSelect,
                 onResetGeneralUnitsSection = onResetGeneralUnitsSection,
+                onResetHorizonSceneSection = onResetHorizonSceneSection,
                 onResetFullScreenForecastThemeSection = onResetFullScreenForecastThemeSection,
                 onResetFullScreenTempSection = onResetFullScreenTempSection,
                 onResetFullScreenTimeSection = onResetFullScreenTimeSection,

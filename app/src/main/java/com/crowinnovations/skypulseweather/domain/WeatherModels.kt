@@ -69,6 +69,19 @@ enum class BackingTone(val label: String) {
     LIGHTEN("Lighten")
 }
 
+enum class HorizonScene(val label: String) {
+    OFF("Off"),
+    MOUNTAIN("Mountain"),
+    BEACH("Beach"),
+    PRAIRIE("Prairie"),
+    STATUE_OF_LIBERTY("Statue of Liberty")
+}
+
+enum class WidgetForecastMode(val label: String) {
+    HOURLY("Hourly"),
+    TEN_DAY("10-Day")
+}
+
 enum class WeatherCondition(val label: String) {
     CLEAR_DAY("Clear"),
     CLEAR_NIGHT("Clear night"),
@@ -147,6 +160,17 @@ data class HourlyForecastItem(
 ) {
     val condition: WeatherCondition
         get() = WeatherCondition.fromWmo(weatherCode, isDay)
+
+    val showRainPercentBesideCloud: Boolean
+        get() = condition != WeatherCondition.CLEAR_DAY &&
+            condition != WeatherCondition.CLEAR_NIGHT &&
+            (precipProbability >= 25 ||
+                (precipProbability > 0 && (
+                    condition == WeatherCondition.DRIZZLE ||
+                        condition == WeatherCondition.RAIN ||
+                        condition == WeatherCondition.THUNDERSTORM ||
+                        condition == WeatherCondition.SNOW
+                    )))
 }
 
 @Serializable
