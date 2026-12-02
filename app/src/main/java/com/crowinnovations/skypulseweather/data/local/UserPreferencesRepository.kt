@@ -829,6 +829,14 @@ class UserPreferencesRepository @Inject constructor(
         safeEdit { it[KEY_INITIAL_SEED_DONE] = true }
     }
 
+    suspend fun hasAvailableApiBudget(): Boolean {
+        val today = LocalDate.now().toEpochDay()
+        val prefs = safeDataFlow.first()
+        val recordedDay = prefs[KEY_BUDGET_EPOCH_DAY] ?: -1L
+        val count = if (recordedDay == today) (prefs[KEY_BUDGET_CALLS] ?: 0) else 0
+        return count < DAILY_PROVIDER_CALL_BUDGET
+    }
+
     suspend fun tryConsumeApiBudget(): Boolean {
         val today = LocalDate.now().toEpochDay()
         var allowed = true

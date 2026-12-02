@@ -669,17 +669,14 @@ object WeatherWidgetPublisher {
     private fun scheduleNextSolarTransitionAlarm(
         context: Context,
         transitionEpochMillis: Long,
-        isDay: Boolean
+        @Suppress("UNUSED_PARAMETER") isDay: Boolean
     ) {
         val now = System.currentTimeMillis()
-        val nextArcStepMillis = if (isDay) {
-            minOf(
-                if (transitionEpochMillis > now + 2_000L) transitionEpochMillis + 3_000L else now + 15L * 60_000L,
-                now + 15L * 60_000L
-            )
+        val fifteenMinStepMillis = now + 15L * 60_000L
+        val nextArcStepMillis = if (transitionEpochMillis > now + 2_000L) {
+            minOf(transitionEpochMillis + 3_000L, fifteenMinStepMillis)
         } else {
-            if (transitionEpochMillis <= now + 2_000L) return
-            transitionEpochMillis + 3_000L
+            fifteenMinStepMillis
         }
         runCatching {
             val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

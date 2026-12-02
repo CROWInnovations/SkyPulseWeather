@@ -1295,4 +1295,106 @@ class WeatherDomainTest {
         }
         assertEquals(listOf(0, 5, 10, 15, 19, 0), hourlySteps)
     }
+
+    @Test
+    fun fallbackForecastMapperSynthesizesComplete10DayAndHourlyOnOpenMeteo503() {
+        val zone = java.time.ZoneId.of("America/New_York")
+        val nowZoned = java.time.ZonedDateTime.of(2026, 12, 1, 9, 15, 0, 0, zone)
+        val nowMillis = nowZoned.toInstant().toEpochMilli()
+
+        // 1. Symbol-to-WMO mapping verification
+        assertEquals(0, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("clearsky_day", 0.0, 0.0))
+        assertEquals(1, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("fair_day", 0.0, 20.0))
+        assertEquals(2, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("partlycloudy_day", 0.0, 55.0))
+        assertEquals(3, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("cloudy", 0.0, 95.0))
+        assertEquals(45, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("fog", 80.0, 100.0))
+        assertEquals(63, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("rain", 0.0, 90.0))
+        assertEquals(73, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("snow", 0.0, 90.0))
+        assertEquals(95, com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.symbolToWmo("heavyrainandthunder", 0.0, 100.0))
+
+        // 2. MET Norway + NWS combined fallback builds 10 full days, >= 30 hourly slots, sun times, and valid UV
+        val metSeries = (0 until 40).map { h ->
+            val inst = nowZoned.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(h.toLong()).toInstant()
+            com.crowinnovations.skypulseweather.data.remote.MetNoTimeseriesDto(
+                time = inst.toString(),
+                data = com.crowinnovations.skypulseweather.data.remote.MetNoDataDto(
+                    instant = com.crowinnovations.skypulseweather.data.remote.MetNoInstantDto(
+                        details = com.crowinnovations.skypulseweather.data.remote.MetNoInstantDetailsDto(
+                            airTemperature = 4.0 + (h % 6),
+                            apparentAirTemperature = 1.5 + (h % 6),
+                            cloudAreaFraction = 40.0,
+                            cloudAreaFractionLow = 15.0,
+                            cloudAreaFractionMedium = 20.0,
+                            cloudAreaFractionHigh = 10.0,
+                            relativeHumidity = 68.0,
+                            uvIndexClearSky = 2.4,
+                            windSpeedMs = 3.5
+                        )
+                    ),
+                    next1Hours = com.crowinnovations.skypulseweather.data.remote.MetNoPeriodDto(
+                        summary = com.crowinnovations.skypulseweather.data.remote.MetNoSummaryDto(symbolCode = "partlycloudy_day"),
+                        details = com.crowinnovations.skypulseweather.data.remote.MetNoPeriodDetailsDto(
+                            precipitationAmount = 0.0,
+                            probabilityOfPrecipitation = 15.0
+                        )
+                    )
+                )
+            )
+        }
+        val metResp = com.crowinnovations.skypulseweather.data.remote.MetNoForecastResponse(
+            properties = com.crowinnovations.skypulseweather.data.remote.MetNoPropertiesDto(timeseries = metSeries)
+        )
+
+        val synthesized = com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.buildFallbackForecastResponse(
+            metNoResponse = metResp,
+            nwsHourlyPeriods = emptyList(),
+            nwsDailyPeriods = emptyList(),
+            timezoneId = "America/New_York",
+            latitude = 38.9072,
+            longitude = -77.0369,
+            nowMillis = nowMillis
+        )
+        assertTrue(synthesized != null)
+        assertEquals("America/New_York", synthesized!!.timezone)
+        assertEquals(10, synthesized.daily!!.time.size)
+        assertTrue(synthesized.daily!!.sunrise.all { !it.isNullOrBlank() })
+        assertTrue(synthesized.daily!!.sunset.all { !it.isNullOrBlank() })
+        assertEquals(36, synthesized.hourly!!.time.size)
+        assertTrue(synthesized.current!!.uvIndex >= 0.0)
+        assertTrue(synthesized.current!!.windSpeed10m > 7.5)
+
+        // 3. Pure NWS fallback still succeeds even if BOTH Open-Meteo and MET Norway are unreachable
+        val nwsHourly = (0 until 36).map { h ->
+            val start = nowZoned.truncatedTo(java.time.temporal.ChronoUnit.HOURS).plusHours(h.toLong())
+            val end = start.plusHours(1)
+            com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto(
+                startTime = start.toOffsetDateTime().toString(),
+                endTime = end.toOffsetDateTime().toString(),
+                isDaytime = start.hour in 7..16,
+                temperature = 42.0 + (h % 8),
+                temperatureUnit = "F",
+                probabilityOfPrecipitation = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(20.0),
+                relativeHumidity = com.crowinnovations.skypulseweather.data.remote.NwsQuantitativeValueDto(60.0),
+                windSpeed = "10 to 15 mph",
+                shortForecast = "Partly Sunny"
+            )
+        }
+        val pureNwsSynthesized = com.crowinnovations.skypulseweather.data.repository.FallbackForecastMapper.buildFallbackForecastResponse(
+            metNoResponse = null,
+            nwsHourlyPeriods = nwsHourly,
+            nwsDailyPeriods = emptyList(),
+            timezoneId = "America/New_York",
+            latitude = 38.9072,
+            longitude = -77.0369,
+            nowMillis = nowMillis
+        )
+        assertTrue(pureNwsSynthesized != null)
+        assertEquals(10, pureNwsSynthesized!!.daily!!.time.size)
+        assertEquals(36, pureNwsSynthesized.hourly!!.time.size)
+        assertEquals(12.5, pureNwsSynthesized.current!!.windSpeed10m, 0.01)
+
+        // 4. Verify InputSecurityValidator allows api.met.no and api.weather.gov through OkHttp interceptor
+        assertTrue(com.crowinnovations.skypulseweather.domain.InputSecurityValidator.isSafePublicHost("api.met.no"))
+        assertTrue(com.crowinnovations.skypulseweather.domain.InputSecurityValidator.isSafePublicHost("api.weather.gov"))
+    }
 }

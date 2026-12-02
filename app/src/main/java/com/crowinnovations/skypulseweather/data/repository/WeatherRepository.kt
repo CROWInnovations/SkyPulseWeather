@@ -9,6 +9,7 @@ import com.crowinnovations.skypulseweather.data.local.UserPreferencesRepository
 import com.crowinnovations.skypulseweather.data.local.WeatherDao
 import com.crowinnovations.skypulseweather.data.location.LocationTracker
 import com.crowinnovations.skypulseweather.data.remote.GeocodingApi
+import com.crowinnovations.skypulseweather.data.remote.MetNoApi
 import com.crowinnovations.skypulseweather.data.remote.NwsApi
 import com.crowinnovations.skypulseweather.data.remote.NwsForecastPeriodDto
 import com.crowinnovations.skypulseweather.data.remote.OpenMeteoApi
@@ -32,6 +33,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -64,6 +66,7 @@ class WeatherRepository @Inject constructor(
     private val weatherDao: WeatherDao,
     private val prefsRepository: UserPreferencesRepository,
     private val openMeteoApi: OpenMeteoApi,
+    private val metNoApi: MetNoApi,
     private val geocodingApi: GeocodingApi,
     private val zippopotamApi: ZippopotamApi,
     private val nwsApi: NwsApi,
@@ -81,7 +84,8 @@ class WeatherRepository @Inject constructor(
 
     private data class NwsGridEndpoints(
         val hourlyUrl: String?,
-        val dailyUrl: String?
+        val dailyUrl: String?,
+        val timeZone: String? = null
     )
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -335,11 +339,20 @@ class WeatherRepository @Inject constructor(
         val locations = weatherDao.getLocationsOnce()
         if (locations.isEmpty()) return@withContext SyncResult.ServedFromFreshCache
 
+        val activePrefId = prefsRepository.getPreferencesOnce().activeLocationId
+        val resolvedActiveId = locations.firstOrNull { it.id == activePrefId }?.id ?: locations.first().id
+        val orderedLocations = locations.sortedByDescending { it.id == resolvedActiveId }
+
         var anyUpdated = false
+        var activeResult: SyncResult? = null
         var lastOfflineReason: String? = null
 
-        for (loc in locations) {
-            when (val res = refreshLocation(loc.id, force = force)) {
+        for (loc in orderedLocations) {
+            val res = refreshLocation(loc.id, force = force)
+            if (loc.id == resolvedActiveId) {
+                activeResult = res
+            }
+            when (res) {
                 is SyncResult.Updated -> anyUpdated = true
                 is SyncResult.ServedFromFreshCache -> Unit
                 is SyncResult.OfflineFallback -> lastOfflineReason = res.reason
@@ -348,10 +361,15 @@ class WeatherRepository @Inject constructor(
 
         notifyWidgetsChanged()
 
-        when {
-            anyUpdated -> SyncResult.Updated
-            lastOfflineReason != null -> SyncResult.OfflineFallback(lastOfflineReason!!)
-            else -> SyncResult.ServedFromFreshCache
+        when (val active = activeResult) {
+            is SyncResult.Updated -> SyncResult.Updated
+            is SyncResult.ServedFromFreshCache -> if (anyUpdated) SyncResult.Updated else SyncResult.ServedFromFreshCache
+            is SyncResult.OfflineFallback -> SyncResult.OfflineFallback(active.reason)
+            null -> when {
+                anyUpdated -> SyncResult.Updated
+                lastOfflineReason != null -> SyncResult.OfflineFallback(lastOfflineReason!!)
+                else -> SyncResult.ServedFromFreshCache
+            }
         }
     }
 
@@ -409,31 +427,42 @@ class WeatherRepository @Inject constructor(
                     return@withLock SyncResult.ServedFromFreshCache
                 }
 
-                if (!prefsRepository.tryConsumeApiBudget()) {
+                if (!force && !prefsRepository.hasAvailableApiBudget()) {
                     return@withLock SyncResult.OfflineFallback("Daily API budget reached; showing cached forecast.")
                 }
 
                 val prefs = prefsRepository.getPreferencesOnce()
-                val forecastUrl = when (val validated = InputSecurityValidator.validateHttpsGatewayUrl(prefs.gatewayBaseUrl)) {
-                    is InputSecurityValidator.GatewayValidationResult.Valid ->
-                        validated.normalizedUrl.ifBlank { DEFAULT_OPEN_METEO_FORECAST_URL }
-                    is InputSecurityValidator.GatewayValidationResult.Invalid ->
-                        DEFAULT_OPEN_METEO_FORECAST_URL
+                val customGatewayValid = when (val validated = InputSecurityValidator.validateHttpsGatewayUrl(prefs.gatewayBaseUrl)) {
+                    is InputSecurityValidator.GatewayValidationResult.Valid -> validated.normalizedUrl
+                    is InputSecurityValidator.GatewayValidationResult.Invalid -> ""
                 }
+                val forecastUrl = customGatewayValid.ifBlank { DEFAULT_OPEN_METEO_FORECAST_URL }
 
                 val isUsLocation = location.countryCode.equals("US", ignoreCase = true) ||
                     location.countryCode.equals("USA", ignoreCase = true)
                 val shouldFetchAlerts = isUsLocation &&
                     (force || existingForLoc == null || (now - existingForLoc.alertsFetchedAtMillis) >= ALERTS_CADENCE_MS)
 
-                val (forecastResult, alerts, nwsForecastPair) = coroutineScope {
+                val (primaryForecastResult, alerts, nwsForecastPair) = coroutineScope {
                     val omDeferred = async {
-                        runCatching {
+                        val firstAttempt = runCatching {
                             openMeteoApi.getForecast(
                                 url = forecastUrl,
                                 latitude = location.latitude,
                                 longitude = location.longitude
                             )
+                        }
+                        if (firstAttempt.isSuccess) {
+                            firstAttempt
+                        } else {
+                            delay(350L)
+                            runCatching {
+                                openMeteoApi.getForecast(
+                                    url = forecastUrl,
+                                    latitude = location.latitude,
+                                    longitude = location.longitude
+                                )
+                            }
                         }
                     }
 
@@ -482,11 +511,34 @@ class WeatherRepository @Inject constructor(
                     Triple(omDeferred.await(), alertsDeferred.await(), nwsGridDeferred.await())
                 }
 
-                val forecastResp = forecastResult.getOrElse { err ->
-                    return@withLock SyncResult.OfflineFallback(
+                val forecastResp = primaryForecastResult.getOrElse { err ->
+                    // Automatic secondary failover (MET Norway global 10-day + NOAA/NWS gridded US forecast)
+                    // when Open-Meteo returns 502/503/429 or times out and no custom gateway override is set.
+                    val fallbackResp = if (customGatewayValid.isBlank()) {
+                        val lat4 = String.format(Locale.US, "%.4f", location.latitude)
+                        val lon4 = String.format(Locale.US, "%.4f", location.longitude)
+                        val metResp = runCatching { metNoApi.getCompleteForecast(lat4, lon4) }.getOrNull()
+                        val fallbackTz = nwsGridCache[cellKey]?.timeZone
+                            ?: existingDomain?.timezoneId?.takeIf { it.isNotBlank() && it != "UTC" }
+                        FallbackForecastMapper.buildFallbackForecastResponse(
+                            metNoResponse = metResp,
+                            nwsHourlyPeriods = nwsForecastPair.first,
+                            nwsDailyPeriods = nwsForecastPair.second,
+                            timezoneId = fallbackTz,
+                            latitude = location.latitude,
+                            longitude = location.longitude,
+                            nowMillis = now
+                        )
+                    } else {
+                        null
+                    }
+
+                    fallbackResp ?: return@withLock SyncResult.OfflineFallback(
                         err.localizedMessage ?: "Offline — showing cached forecast."
                     )
                 }
+
+                prefsRepository.tryConsumeApiBudget()
 
                 val snapshot = mapForecastToSnapshot(
                     location = locDomain,
@@ -583,7 +635,8 @@ class WeatherRepository @Inject constructor(
                     val props = nwsApi.getPointMetadata(latStr, lonStr).properties
                     val hourlyUrl = SkyConditionReconciler.validateNwsEndpointUrl(props?.forecastHourly)
                     val dailyUrl = SkyConditionReconciler.validateNwsEndpointUrl(props?.forecast)
-                    NwsGridEndpoints(hourlyUrl = hourlyUrl, dailyUrl = dailyUrl).also {
+                    val nwsTz = props?.timeZone?.trim()?.takeIf { it.isNotBlank() }
+                    NwsGridEndpoints(hourlyUrl = hourlyUrl, dailyUrl = dailyUrl, timeZone = nwsTz).also {
                         if (it.hourlyUrl != null || it.dailyUrl != null) {
                             nwsGridCache[cellKey] = it
                         }

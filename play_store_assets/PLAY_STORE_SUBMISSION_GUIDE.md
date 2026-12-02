@@ -20,12 +20,12 @@
   • 6 Widget Size Options (5×3, 5×2, 4×2, 2×2, 2×1, 1×1): Pick from Mini (1×1), Compact Strip (2×1), Square (2×2), Classic 10-Day (4×2), Widescreen 10-Day (5×2), or Expanded 10-Day (5×3) widgets—each formatted cleanly for its size.
   • Separated Full-Screen & Widget Display Styling (0.5sp Precision & 0%–100% Transparency Sliders): Independently configure Full Screen Display and Widget Display sections—all font size controls use true 1:1 sp sizing with fine 0.5sp (− / +) increments across Temperature (20sp–74sp), Top Centered Clock & Date (10sp–74sp), Full-Screen Forecast Cards (7sp–22sp), Widget Details Below Temp (7sp–18sp), and Widget 10-Day Forecast Slider (7sp–17sp), paired with smooth 0%–100% Transparency Sliders (0% solid shading to 100% outline-free clear), Darken/Default/Lighten backing tones, full-spectrum hexagonal color-wheel selection, and 1-tap Reset buttons on every section.
   • 3D Sunrise & Sunset Horizon Scenes, Moving Photographic Sun & True Moon Phases: Choose Mountain (default), Beach with gentle ocean waves, Prairie, Statue of Liberty with the NYC skyline, or Off for dawn/dusk—shared across full screen and widgets alongside Sunrise/Sunset times, continuous 3D falling rain, and astronomical 3D lunar phases.
-  • Fast 15-Minute Sync + Multi-Altitude NOAA/NWS Sky Physics: Background updates every 15 minutes fuse U.S. NOAA/NWS 2.5 km gridded forecasts with Open-Meteo multi-altitude cloud & direct/diffuse solar-radiation physics so Cloudy vs. Cloudy-Yet-Sunny days match real-world skies alongside wind speed (mph or km/h), UV index, and active U.S. NOAA severe weather alerts.
+  • 24/7 15-Minute Sync, Multi-Provider Failover & NOAA/NWS Sky Physics: Updates every 15 minutes day and night fuse U.S. NOAA/NWS 2.5 km gridded forecasts with Open-Meteo multi-altitude cloud & solar-radiation physics—and automatically fail over to MET Norway + NOAA/NWS during upstream outages—alongside wind speed (mph or km/h), UV index, and active U.S. NOAA severe weather alerts.
   • Multiple Locations (GPS, ZIP Code, or City): Track optional foreground GPS alongside saved U.S. 5-digit ZIP codes and global cities.
   • Privacy-First Security: Encrypted TLS 1.2/1.3 connections, strict input sanitization, zero accounts, zero ad networks, zero data collection, and zero paywalls.
 
   ATTRIBUTION
-  Forecast & geocoding data by Open-Meteo.com (CC BY 4.0) · Radar, tropical & severe weather alerts by NOAA/NWS/NHC & Iowa Environmental Mesonet · Satellite imagery by NASA GIBS · Map imagery by Esri.
+  Forecast & geocoding data by Open-Meteo.com & MET Norway (CC BY 4.0) · Radar, tropical & severe weather alerts by NOAA/NWS/NHC & Iowa Environmental Mesonet · Satellite imagery by NASA GIBS · Map imagery by Esri.
   ```
 
 ## 2. Graphic Assets Included in `play_store_assets/`
@@ -44,7 +44,7 @@
 - **Security Practices**:
   - Data is encrypted in transit (`TLS 1.2/1.3 HTTPS` enforced via `network_security_config.xml` and `usesCleartextTraffic="false"`): **Yes**.
 
-## 4. Technical Release Checklist (v2.1.0 — `versionCode 26`)
+## 4. Technical Release Checklist (v2.1.1 — `versionCode 27`)
 - **Signed Release App Bundle (`.aab`)**: `app/build/outputs/bundle/release/app-release.aab`
 - **Signed Release APK (`.apk`)**: `app/build/outputs/apk/release/app-release.apk`
 - **R8 Deobfuscation Mapping File**: `app/build/outputs/mapping/release/mapping.txt`

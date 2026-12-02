@@ -166,14 +166,17 @@ fun WeatherScreen(
     onResetWidgetSliderSection: () -> Unit = {},
     onResetWidgetTempSection: () -> Unit = {},
     onResetWidgetTimeSection: () -> Unit = {},
-    onGatewaySave: (String) -> Unit
+    onGatewaySave: (String) -> Unit,
+    onAutoSyncTick: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val latestOnAutoSyncTick by rememberUpdatedState(onAutoSyncTick)
     var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         while (true) {
             delay(30_000L)
             liveNowMillis = System.currentTimeMillis()
+            latestOnAutoSyncTick()
         }
     }
     val is24Hour = DateFormat.is24HourFormat(context)

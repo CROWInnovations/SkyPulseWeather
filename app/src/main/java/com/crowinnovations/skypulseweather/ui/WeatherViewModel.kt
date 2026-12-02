@@ -33,6 +33,7 @@ import javax.inject.Inject
 data class TransientUiState(
     val isRefreshing: Boolean = false,
     val offlineMessage: String? = null,
+    val lastOfflineFailureAtMillis: Long = 0L,
     val showLocationsSheet: Boolean = false,
     val showRadarMap: Boolean = false,
     val showSettingsDialog: Boolean = false,
@@ -94,6 +95,16 @@ class WeatherViewModel @Inject constructor(
         val resolvedActiveId = locations.firstOrNull { it.id == prefs.activeLocationId }?.id
             ?: locations.firstOrNull()?.id
             ?: -1L
+        val activeSnap = weatherMap[resolvedActiveId]
+        val effectiveOfflineMessage = if (
+            activeSnap != null &&
+            transient.lastOfflineFailureAtMillis > 0L &&
+            activeSnap.fetchedAtMillis > transient.lastOfflineFailureAtMillis
+        ) {
+            null
+        } else {
+            transient.offlineMessage
+        }
 
         WeatherUiState(
             locations = locations,
@@ -101,7 +112,7 @@ class WeatherViewModel @Inject constructor(
             preferences = prefs,
             activeLocationId = resolvedActiveId,
             isRefreshing = transient.isRefreshing,
-            offlineMessage = transient.offlineMessage,
+            offlineMessage = effectiveOfflineMessage,
             showLocationsSheet = transient.showLocationsSheet,
             showRadarMap = transient.showRadarMap,
             showSettingsDialog = transient.showSettingsDialog,
@@ -124,22 +135,44 @@ class WeatherViewModel @Inject constructor(
         }
     }
 
+    private var refreshJob: Job? = null
+
     fun refreshWeather(force: Boolean = true, updateGps: Boolean = true) {
-        viewModelScope.launch {
+        if (refreshJob?.isActive == true && !force) return
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             transientState.update { it.copy(isRefreshing = true) }
             val result = repository.refreshAllLocations(
                 force = force,
                 updateGpsIfPermitted = updateGps
             )
+            val failureNow = System.currentTimeMillis()
             transientState.update {
-                it.copy(
-                    isRefreshing = false,
-                    offlineMessage = when (result) {
-                        is SyncResult.OfflineFallback -> "Offline · Showing cached forecast"
-                        else -> null
-                    }
-                )
+                when (result) {
+                    is SyncResult.OfflineFallback -> it.copy(
+                        isRefreshing = false,
+                        offlineMessage = "Offline · Showing cached forecast",
+                        lastOfflineFailureAtMillis = failureNow
+                    )
+                    else -> it.copy(
+                        isRefreshing = false,
+                        offlineMessage = null,
+                        lastOfflineFailureAtMillis = 0L
+                    )
+                }
             }
+        }
+    }
+
+    fun refreshIfStale() {
+        if (transientState.value.isRefreshing || refreshJob?.isActive == true) return
+        val currentState = uiState.value
+        val activeSnap = currentState.activeSnapshot
+        val now = System.currentTimeMillis()
+        val isStale = activeSnap == null ||
+            (now - activeSnap.fetchedAtMillis) >= WeatherRepository.CURRENT_CADENCE_MS
+        if (isStale || currentState.offlineMessage != null) {
+            refreshWeather(force = currentState.offlineMessage != null, updateGps = false)
         }
     }
 

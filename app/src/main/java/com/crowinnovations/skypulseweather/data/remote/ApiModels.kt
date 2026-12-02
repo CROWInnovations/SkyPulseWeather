@@ -126,6 +126,7 @@ data class NwsPointsResponse(
 data class NwsPointsPropertiesDto(
     val forecast: String? = null,
     val forecastHourly: String? = null,
+    val timeZone: String? = null,
     val relativeLocation: NwsRelativeLocationDto? = null
 )
 
@@ -167,4 +168,66 @@ data class NwsRelativeLocationDto(
 data class NwsRelativeLocationPropsDto(
     val city: String? = null,
     val state: String? = null
+)
+
+@Serializable
+data class MetNoForecastResponse(
+    val properties: MetNoPropertiesDto? = null
+)
+
+@Serializable
+data class MetNoPropertiesDto(
+    val timeseries: List<MetNoTimeseriesDto> = emptyList()
+)
+
+@Serializable
+data class MetNoTimeseriesDto(
+    val time: String = "",
+    val data: MetNoDataDto? = null
+)
+
+@Serializable
+data class MetNoDataDto(
+    val instant: MetNoInstantDto? = null,
+    @SerialName("next_1_hours") val next1Hours: MetNoPeriodDto? = null,
+    @SerialName("next_6_hours") val next6Hours: MetNoPeriodDto? = null,
+    @SerialName("next_12_hours") val next12Hours: MetNoPeriodDto? = null
+)
+
+@Serializable
+data class MetNoInstantDto(
+    val details: MetNoInstantDetailsDto? = null
+)
+
+@Serializable
+data class MetNoInstantDetailsDto(
+    @SerialName("air_temperature") val airTemperature: Double? = null,
+    @SerialName("apparent_air_temperature") val apparentAirTemperature: Double? = null,
+    @SerialName("cloud_area_fraction") val cloudAreaFraction: Double? = null,
+    @SerialName("cloud_area_fraction_low") val cloudAreaFractionLow: Double? = null,
+    @SerialName("cloud_area_fraction_medium") val cloudAreaFractionMedium: Double? = null,
+    @SerialName("cloud_area_fraction_high") val cloudAreaFractionHigh: Double? = null,
+    @SerialName("fog_area_fraction") val fogAreaFraction: Double? = null,
+    @SerialName("relative_humidity") val relativeHumidity: Double? = null,
+    @SerialName("ultraviolet_index_clear_sky") val uvIndexClearSky: Double? = null,
+    @SerialName("wind_speed") val windSpeedMs: Double? = null
+)
+
+@Serializable
+data class MetNoPeriodDto(
+    val summary: MetNoSummaryDto? = null,
+    val details: MetNoPeriodDetailsDto? = null
+)
+
+@Serializable
+data class MetNoSummaryDto(
+    @SerialName("symbol_code") val symbolCode: String? = null
+)
+
+@Serializable
+data class MetNoPeriodDetailsDto(
+    @SerialName("air_temperature_max") val airTemperatureMax: Double? = null,
+    @SerialName("air_temperature_min") val airTemperatureMin: Double? = null,
+    @SerialName("precipitation_amount") val precipitationAmount: Double? = null,
+    @SerialName("probability_of_precipitation") val probabilityOfPrecipitation: Double? = null
 )

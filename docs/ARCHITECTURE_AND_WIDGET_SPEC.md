@@ -1,6 +1,6 @@
-# SkyPulse Weather v2.1.0 — Architecture & Widget Touch Specification
+# SkyPulse Weather v2.1.1 — Architecture & Widget Touch Specification
 
-This document defines the exact, verified architecture of **SkyPulse Weather `v2.1.0` (`versionCode = 26`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & Toggleable Hourly / 10-Day Slider System** so future updates never regress upper-widget click access or popup-free horizontal swiping.
+This document defines the exact, verified architecture of **SkyPulse Weather `v2.1.1` (`versionCode = 27`)**, with special emphasis on the **Home-Screen Widget Two-Zone Touch & Toggleable Hourly / 10-Day Slider System** so future updates never regress upper-widget click access or popup-free horizontal swiping.
 
 ---
 
@@ -136,3 +136,14 @@ All four components below must remain intact together:
   - `100%` renders `0.0f` (`0`) shading **and** fades `cardBorder`, inner hourly pills, 10-day dividers, and slider header pill shading to `0.0f` so zero box outline is visible.
 - **Settings UX (`ui/components/DialogsAndSheets.kt`)**:
   - Each transparency row provides a smooth `0%–100%` Material3 `Slider` with live percentage readout and a dedicated far-right slider reset button, and all 8 customizable `SettingsGroupCard` headers include a compact `↻ Reset` pill to restore section defaults in a single tap.
+
+---
+
+## 7. Multi-Provider Forecast Failover & 24/7 15-Minute Sync (`v2.1.1`)
+
+- **3-Tier Forecast Resilience (`WeatherRepository.kt` & `FallbackForecastMapper.kt`)**:
+  - Primary forecast requests target Open-Meteo (`api.open-meteo.com/v1/forecast`) with automatic retry on transient failures.
+  - When Open-Meteo returns `5xx` / `429` or times out, `FallbackForecastMapper` seamlessly synthesizes a full 36-hour hourly + 10-day forecast from **MET Norway (`api.met.no` global ECMWF)** + **NOAA/NWS (`api.weather.gov` U.S. 2.5 km NDFD)** (with pure-NWS fallback if MET Norway is also unreachable), computing local astronomical `sunrise`/`sunset` via `CelestialTimeResolver`.
+- **Unified Full-Screen & Widget Sync Cadence (`WeatherViewModel.kt`, `WeatherSyncWorker.kt`, `WeatherGlanceReceiver.kt`, `WeatherGlanceWidget.kt`)**:
+  - `WeatherViewModel` clears `offlineMessage` automatically whenever Room emits a newer `fetchedAtMillis` (including refreshes triggered from home-screen widgets or background workers) and runs `refreshIfStale()` on `MainActivity.onResume()` and foreground 15-minute intervals.
+  - `WeatherSyncWorker.schedulePeriodicSync` uses `ExistingPeriodicWorkPolicy.KEEP`, `WeatherGlanceReceiver.onUpdate()` refreshes stale locations directly inside `goAsync()`, and `scheduleNextSolarTransitionAlarm` enforces a `<= 15m` cap both day and night.

@@ -6,6 +6,7 @@ import com.crowinnovations.skypulseweather.BuildConfig
 import com.crowinnovations.skypulseweather.data.local.WeatherDao
 import com.crowinnovations.skypulseweather.data.local.WeatherDatabase
 import com.crowinnovations.skypulseweather.data.remote.GeocodingApi
+import com.crowinnovations.skypulseweather.data.remote.MetNoApi
 import com.crowinnovations.skypulseweather.data.remote.NwsApi
 import com.crowinnovations.skypulseweather.data.remote.OpenMeteoApi
 import com.crowinnovations.skypulseweather.data.remote.ZippopotamApi
@@ -124,6 +125,18 @@ object AppModule {
             .addConverterFactory(json.asConverterFactory(contentType))
             .build()
             .create(NwsApi::class.java)
+    }
+
+    @Provides
+    @Singleton
+    fun provideMetNoApi(okHttpClient: OkHttpClient, json: Json): MetNoApi {
+        val contentType = "application/json".toMediaType()
+        return Retrofit.Builder()
+            .baseUrl("https://api.met.no/")
+            .client(okHttpClient)
+            .addConverterFactory(json.asConverterFactory(contentType))
+            .build()
+            .create(MetNoApi::class.java)
     }
 
     @Provides

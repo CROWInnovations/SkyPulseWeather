@@ -93,7 +93,8 @@ class MainActivity : ComponentActivity() {
                     onResetWidgetSliderSection = viewModel::resetWidgetSliderSection,
                     onResetWidgetTempSection = viewModel::resetWidgetTempSection,
                     onResetWidgetTimeSection = viewModel::resetWidgetTimeSection,
-                    onGatewaySave = viewModel::setGatewayBaseUrl
+                    onGatewaySave = viewModel::setGatewayBaseUrl,
+                    onAutoSyncTick = viewModel::refreshIfStale
                 )
             }
         }
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.resetWidgetSliderToStart()
+        viewModel.refreshIfStale()
     }
 
     override fun onNewIntent(intent: Intent) {

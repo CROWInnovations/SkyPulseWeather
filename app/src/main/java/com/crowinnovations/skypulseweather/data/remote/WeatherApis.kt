@@ -55,3 +55,11 @@ interface NwsApi {
         @Url url: String
     ): NwsForecastResponse
 }
+
+interface MetNoApi {
+    @GET("weatherapi/locationforecast/2.0/complete")
+    suspend fun getCompleteForecast(
+        @Query("lat") latitude: String,
+        @Query("lon") longitude: String
+    ): MetNoForecastResponse
+}

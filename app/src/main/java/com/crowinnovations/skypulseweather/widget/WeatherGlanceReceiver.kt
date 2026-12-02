@@ -145,7 +145,6 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
     ) {
         super.onUpdate(context, appWidgetManager, appWidgetIds)
         WeatherSyncWorker.schedulePeriodicSync(context)
-        WeatherSyncWorker.enqueueImmediateSync(context)
         val pendingResult = goAsync()
         val appContext = context.applicationContext
         receiverScope.launch {
@@ -154,6 +153,7 @@ abstract class BaseSkyPulseWidgetReceiver : AppWidgetProvider() {
                     appContext,
                     WidgetEntryPoint::class.java
                 )
+                entryPoint.weatherRepository().refreshAllLocations(force = false)
                 entryPoint.prefsRepository().setWidgetForecastDayOffset(0)
                 WeatherWidgetPublisher.publishIds(appContext, appWidgetIds, explicitScrollOffset = 0)
             } finally {
